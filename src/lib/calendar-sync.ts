@@ -2,7 +2,7 @@
 // Manages mappings between Cortex entities (assignments, birthdays) and Calendar.app events
 // Calendar.app syncs upstream to Google Calendar automatically
 
-import { readStore, writeStore } from './store'
+import { readStore, readStoreLatest, updateStoreValue, writeStore } from './store'
 import { localDate } from './date-utils'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -130,9 +130,9 @@ export function deadlineTitle(courseName: string, assignmentName: string): strin
   return `${courseCode(courseName)} · ${assignmentName}`
 }
 
-/** Pulls the assignment id Cortex stamps into every deadline event's notes. */
-function markerId(notes: string | undefined): string | null {
-  const m = /cortex:assignment:(\S+)/.exec(notes || '')
+/** Pulls the entity id Cortex stamps into a deadline or birthday event's notes. */
+function markerId(kind: 'assignment' | 'birthday', notes: string | undefined): string | null {
+  const m = new RegExp(`cortex:${kind}:(\\S+)`).exec(notes || '')
   return m ? m[1] : null
 }
 
@@ -161,21 +161,28 @@ function syncHash(fields: Record<string, string | undefined>): string {
 
 // ─── State Management ─────────────────────────────────────────────────────────
 
-let _state: CalendarSyncState | null = null
-let _stateLoaded = false
+// Several clients write this table (the desktop window and browser/phone
+// clients on the HTTP API), so it is read fresh on every sync, with this
+// window's unflushed updates applied, and each change is saved as a functional
+// update to its own entry. Writing back a cached copy of the whole table would
+// erase entries another client added.
 let _syncLock = false
 
-async function getState(): Promise<CalendarSyncState> {
-  if (!_stateLoaded) {
-    _state = await readStore<CalendarSyncState>(STORE_KEY, DEFAULT_STATE)
-    _stateLoaded = true
-  }
-  return _state!
+function normalizeState(value: CalendarSyncState | null | undefined): CalendarSyncState {
+  if (!value || typeof value !== 'object' || !Array.isArray(value.mappings)) return { ...DEFAULT_STATE, mappings: [] }
+  return value
 }
 
-function saveState(state: CalendarSyncState): void {
-  _state = state
-  writeStore(STORE_KEY, state)
+async function getState(): Promise<CalendarSyncState> {
+  return normalizeState(await readStoreLatest<CalendarSyncState>(STORE_KEY, DEFAULT_STATE))
+}
+
+function saveMapping(mapping: CalendarMapping): void {
+  updateStoreValue(STORE_KEY, DEFAULT_STATE, (prev) => upsertMapping(normalizeState(prev), mapping))
+}
+
+function dropMapping(cortexId: string): void {
+  updateStoreValue(STORE_KEY, DEFAULT_STATE, (prev) => removeMapping(normalizeState(prev), cortexId))
 }
 
 function findMapping(state: CalendarSyncState, cortexId: string): CalendarMapping | undefined {
@@ -247,7 +254,7 @@ export async function syncAssignmentToCalendar(
       const mapping = findMapping(state, assignment.id)
       if (mapping) {
         await api.delete(mapping.calendarEventId)
-        saveState(removeMapping(state, assignment.id))
+        dropMapping(assignment.id)
       }
       return
     }
@@ -258,7 +265,7 @@ export async function syncAssignmentToCalendar(
       const existing = findMapping(state, assignment.id)
       if (existing) {
         await api.delete(existing.calendarEventId)
-        saveState(removeMapping(state, assignment.id))
+        dropMapping(assignment.id)
       }
       return
     }
@@ -283,18 +290,18 @@ export async function syncAssignmentToCalendar(
     if (existing) {
       // Update existing event
       await api.update(existing.calendarEventId, payload)
-      saveState(upsertMapping(state, { ...existing, lastSyncedHash: hash, calendarLastModified: new Date().toISOString() }))
+      saveMapping({ ...existing, lastSyncedHash: hash, calendarLastModified: new Date().toISOString() })
     } else {
       // Create new event
       const result = await api.create(payload)
       if (result.success && result.id) {
-        saveState(upsertMapping(state, {
+        saveMapping({
           cortexId: assignment.id,
           cortexType: 'assignment',
           calendarEventId: result.id,
           lastSyncedHash: hash,
           calendarLastModified: new Date().toISOString(),
-        }))
+        })
       }
     }
   } catch (e) {
@@ -303,6 +310,41 @@ export async function syncAssignmentToCalendar(
   } finally {
     _syncLock = false
   }
+}
+
+/** The contact's next birthday occurrence: the stored date, or its next anniversary on/after today. */
+function nextBirthdayOccurrence(birthday: string): Date {
+  const [y, m, d] = birthday.slice(0, 10).split('-').map(Number)
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  const stored = new Date(y, m - 1, d)
+  if (stored >= today) return stored
+  const thisYear = new Date(today.getFullYear(), m - 1, d)
+  return thisYear >= today ? thisYear : new Date(today.getFullYear() + 1, m - 1, d)
+}
+
+/**
+ * Finds the birthday events Cortex already made for this contact, oldest first.
+ * Reads only a few days around the next occurrence: the EventKit helper's
+ * output is capped (~1 MiB) and wider reads fail. Throws when the
+ * read fails, so a broken read never leads to creating another event.
+ */
+async function findBirthdayEvents(
+  api: Awaited<ReturnType<typeof calendarAPI>>,
+  contact: ContactLike
+): Promise<CalendarEventResult[]> {
+  const day = nextBirthdayOccurrence(contact.birthday)
+  const events = await api.getEventsInRange(localDate(addDays(day, -2)), localDate(addDays(day, 3)))
+  if (!Array.isArray(events)) throw new Error('Birthday event lookup returned no event list')
+  // A range returns one entry per occurrence — dedupe by event id.
+  const found = new Map<string, CalendarEventResult>()
+  for (const evt of events as CalendarEventResult[]) {
+    if (evt.calendar !== BIRTHDAYS_CALENDAR) continue
+    if (markerId('birthday', evt.notes) !== contact.id) continue
+    if (!found.has(evt.id)) found.set(evt.id, evt)
+  }
+  return [...found.values()].sort((a, b) =>
+    (a.lastModified || '').localeCompare(b.lastModified || '') || a.id.localeCompare(b.id))
 }
 
 export async function syncBirthdayToCalendar(
@@ -319,7 +361,7 @@ export async function syncBirthdayToCalendar(
       const mapping = findMapping(state, contact.id)
       if (mapping) {
         await api.delete(mapping.calendarEventId)
-        saveState(removeMapping(state, contact.id))
+        dropMapping(contact.id)
       }
       return
     }
@@ -328,7 +370,7 @@ export async function syncBirthdayToCalendar(
       const existing = findMapping(state, contact.id)
       if (existing) {
         await api.delete(existing.calendarEventId)
-        saveState(removeMapping(state, contact.id))
+        dropMapping(contact.id)
       }
       return
     }
@@ -352,17 +394,34 @@ export async function syncBirthdayToCalendar(
 
     if (existing) {
       await api.update(existing.calendarEventId, payload)
-      saveState(upsertMapping(state, { ...existing, lastSyncedHash: hash, calendarLastModified: new Date().toISOString() }))
+      saveMapping({ ...existing, lastSyncedHash: hash, calendarLastModified: new Date().toISOString() })
+      return
+    }
+
+    // No mapping: adopt the event Cortex already made (from another client, or
+    // before the mapping was lost) instead of creating a duplicate.
+    const [found] = await findBirthdayEvents(api, contact)
+    if (found) {
+      const occurrence = localDate(new Date(found.startDate)).slice(5, 10)
+      const upToDate = found.title === title && occurrence === contact.birthday.slice(5, 10)
+      if (!upToDate) await api.update(found.id, payload)
+      saveMapping({
+        cortexId: contact.id,
+        cortexType: 'birthday',
+        calendarEventId: found.id,
+        lastSyncedHash: hash,
+        calendarLastModified: new Date().toISOString(),
+      })
     } else {
       const result = await api.create(payload)
       if (result.success && result.id) {
-        saveState(upsertMapping(state, {
+        saveMapping({
           cortexId: contact.id,
           cortexType: 'birthday',
           calendarEventId: result.id,
           lastSyncedHash: hash,
           calendarLastModified: new Date().toISOString(),
-        }))
+        })
       }
     }
   } catch (e) {
@@ -387,7 +446,7 @@ export async function syncClassToCalendar(
       const mapping = findMapping(state, cls.id)
       if (mapping) {
         await api.delete(mapping.calendarEventId)
-        saveState(removeMapping(state, cls.id))
+        dropMapping(cls.id)
       }
       return
     }
@@ -398,7 +457,7 @@ export async function syncClassToCalendar(
       const existing = findMapping(state, cls.id)
       if (existing) {
         await api.delete(existing.calendarEventId)
-        saveState(removeMapping(state, cls.id))
+        dropMapping(cls.id)
       }
       return
     }
@@ -433,16 +492,16 @@ export async function syncClassToCalendar(
     if (existing) await api.delete(existing.calendarEventId)
     const result = await api.create(payload)
     if (result.success && result.id) {
-      saveState(upsertMapping(state, {
+      saveMapping({
         cortexId: cls.id,
         cortexType: 'class',
         calendarEventId: result.id,
         lastSyncedHash: hash,
         calendarLastModified: new Date().toISOString(),
-      }))
+      })
     } else if (existing) {
       // Old event is gone but recreate failed — drop the dangling mapping.
-      saveState(removeMapping(state, cls.id))
+      dropMapping(cls.id)
     }
   } catch (e) {
     console.error('[Cortex] Calendar sync error (class):', e)
@@ -482,11 +541,9 @@ export async function detectExternalChanges(): Promise<ExternalChange[]> {
       calEventMap.set(evt.id, evt)
     }
 
-    let updated = false
-    const newMappings = [...state.mappings]
+    const changed = new Map<string, CalendarMapping>()
 
-    for (let i = 0; i < newMappings.length; i++) {
-      const mapping = newMappings[i]
+    for (const mapping of state.mappings) {
       const calEvent = calEventMap.get(mapping.calendarEventId)
 
       if (!calEvent) {
@@ -511,8 +568,7 @@ export async function detectExternalChanges(): Promise<ExternalChange[]> {
               field: 'deadline',
               newValue: calDate,
             })
-            newMappings[i] = { ...mapping, lastSyncedHash: newHash, calendarLastModified: calEvent.lastModified }
-            updated = true
+            changed.set(mapping.cortexId, { ...mapping, lastSyncedHash: newHash, calendarLastModified: calEvent.lastModified })
           }
         } else if (mapping.cortexType === 'birthday') {
           const calDate2 = calEvent.startDate.slice(0, 10)
@@ -525,15 +581,19 @@ export async function detectExternalChanges(): Promise<ExternalChange[]> {
               field: 'birthday',
               newValue: calDate2,
             })
-            newMappings[i] = { ...mapping, lastSyncedHash: newHash, calendarLastModified: calEvent.lastModified }
-            updated = true
+            changed.set(mapping.cortexId, { ...mapping, lastSyncedHash: newHash, calendarLastModified: calEvent.lastModified })
           }
         }
       }
     }
 
-    if (updated) {
-      saveState({ ...state, mappings: newMappings, lastPolled: new Date().toISOString() })
+    if (changed.size > 0) {
+      const lastPolled = new Date().toISOString()
+      updateStoreValue(STORE_KEY, DEFAULT_STATE, (prev) => {
+        const current = normalizeState(prev)
+        const mappings = current.mappings.map((m) => changed.get(m.cortexId) ?? m)
+        return { ...current, mappings, lastPolled }
+      })
     }
 
     return changes
@@ -615,7 +675,7 @@ export async function pruneOrphanDeadlineEvents(assignments: AssignmentLike[]): 
       const events: CalendarEventResult[] = (await api.getEventsInRange(localDate(from), localDate(to))) || []
       for (const evt of events) {
         if (evt.calendar !== EXAMS_CALENDAR) continue
-        const id = markerId(evt.notes)
+        const id = markerId('assignment', evt.notes)
         if (!id) continue                                  // hand-made event — not ours to delete
         const keep = mapped.get(id)
         // Stale id, or a duplicate alongside the event we actually track.

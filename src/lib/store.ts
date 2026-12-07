@@ -475,6 +475,23 @@ export async function readStore<T>(key: string, fallback: T): Promise<T> {
 }
 
 /**
+ * readStore plus this window's updates that have not reached the backend yet,
+ * for read-modify-write code that can run again before its last update is
+ * flushed. A write can land before its ops leave the queue, so the ops are
+ * applied on top of a value that may already contain them: callers must use
+ * updates that are safe to apply twice (upsert or remove by id).
+ */
+export async function readStoreLatest<T>(key: string, fallback: T): Promise<T> {
+  const { data } = await backendRead(key)
+  const s = syncs.get(key)
+  if (!s || s.pending.length === 0) return (data ?? fallback) as T
+  let v: unknown = data ?? s.opsFallback
+  try { v = structuredClone(v) } catch { /* non-cloneable: apply over the original */ }
+  for (const op of s.pending) v = op(v)
+  return (v ?? fallback) as T
+}
+
+/**
  * Read a key together with its backend rev. Lets callers tell a key that has
  * never been written (data null, rev null) apart from one whose file exists
  * but is currently unreadable (data null, rev non-null) — e.g. a corrupt or
