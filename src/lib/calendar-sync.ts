@@ -2,7 +2,7 @@
 // Manages mappings between Cortex entities (assignments, birthdays) and Calendar.app events
 // Calendar.app syncs upstream to Google Calendar automatically
 
-import { readStore, writeStore } from './store'
+import { readStore, updateStoreValue, writeStore } from './store'
 import { localDate } from './date-utils'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -161,21 +161,27 @@ function syncHash(fields: Record<string, string | undefined>): string {
 
 // ─── State Management ─────────────────────────────────────────────────────────
 
-let _state: CalendarSyncState | null = null
-let _stateLoaded = false
+// Several clients write this table (the desktop window and browser/phone
+// clients on the HTTP API), so it is read fresh on every sync and each change
+// is saved as a functional update to its own entry. Writing back a cached
+// copy of the whole table would erase entries another client added.
 let _syncLock = false
 
-async function getState(): Promise<CalendarSyncState> {
-  if (!_stateLoaded) {
-    _state = await readStore<CalendarSyncState>(STORE_KEY, DEFAULT_STATE)
-    _stateLoaded = true
-  }
-  return _state!
+function normalizeState(value: CalendarSyncState | null | undefined): CalendarSyncState {
+  if (!value || typeof value !== 'object' || !Array.isArray(value.mappings)) return { ...DEFAULT_STATE, mappings: [] }
+  return value
 }
 
-function saveState(state: CalendarSyncState): void {
-  _state = state
-  writeStore(STORE_KEY, state)
+async function getState(): Promise<CalendarSyncState> {
+  return normalizeState(await readStore<CalendarSyncState>(STORE_KEY, DEFAULT_STATE))
+}
+
+function saveMapping(mapping: CalendarMapping): void {
+  updateStoreValue(STORE_KEY, DEFAULT_STATE, (prev) => upsertMapping(normalizeState(prev), mapping))
+}
+
+function dropMapping(cortexId: string): void {
+  updateStoreValue(STORE_KEY, DEFAULT_STATE, (prev) => removeMapping(normalizeState(prev), cortexId))
 }
 
 function findMapping(state: CalendarSyncState, cortexId: string): CalendarMapping | undefined {
@@ -247,7 +253,7 @@ export async function syncAssignmentToCalendar(
       const mapping = findMapping(state, assignment.id)
       if (mapping) {
         await api.delete(mapping.calendarEventId)
-        saveState(removeMapping(state, assignment.id))
+        dropMapping(assignment.id)
       }
       return
     }
@@ -258,7 +264,7 @@ export async function syncAssignmentToCalendar(
       const existing = findMapping(state, assignment.id)
       if (existing) {
         await api.delete(existing.calendarEventId)
-        saveState(removeMapping(state, assignment.id))
+        dropMapping(assignment.id)
       }
       return
     }
@@ -283,18 +289,18 @@ export async function syncAssignmentToCalendar(
     if (existing) {
       // Update existing event
       await api.update(existing.calendarEventId, payload)
-      saveState(upsertMapping(state, { ...existing, lastSyncedHash: hash, calendarLastModified: new Date().toISOString() }))
+      saveMapping({ ...existing, lastSyncedHash: hash, calendarLastModified: new Date().toISOString() })
     } else {
       // Create new event
       const result = await api.create(payload)
       if (result.success && result.id) {
-        saveState(upsertMapping(state, {
+        saveMapping({
           cortexId: assignment.id,
           cortexType: 'assignment',
           calendarEventId: result.id,
           lastSyncedHash: hash,
           calendarLastModified: new Date().toISOString(),
-        }))
+        })
       }
     }
   } catch (e) {
@@ -319,7 +325,7 @@ export async function syncBirthdayToCalendar(
       const mapping = findMapping(state, contact.id)
       if (mapping) {
         await api.delete(mapping.calendarEventId)
-        saveState(removeMapping(state, contact.id))
+        dropMapping(contact.id)
       }
       return
     }
@@ -328,7 +334,7 @@ export async function syncBirthdayToCalendar(
       const existing = findMapping(state, contact.id)
       if (existing) {
         await api.delete(existing.calendarEventId)
-        saveState(removeMapping(state, contact.id))
+        dropMapping(contact.id)
       }
       return
     }
@@ -352,17 +358,17 @@ export async function syncBirthdayToCalendar(
 
     if (existing) {
       await api.update(existing.calendarEventId, payload)
-      saveState(upsertMapping(state, { ...existing, lastSyncedHash: hash, calendarLastModified: new Date().toISOString() }))
+      saveMapping({ ...existing, lastSyncedHash: hash, calendarLastModified: new Date().toISOString() })
     } else {
       const result = await api.create(payload)
       if (result.success && result.id) {
-        saveState(upsertMapping(state, {
+        saveMapping({
           cortexId: contact.id,
           cortexType: 'birthday',
           calendarEventId: result.id,
           lastSyncedHash: hash,
           calendarLastModified: new Date().toISOString(),
-        }))
+        })
       }
     }
   } catch (e) {
@@ -387,7 +393,7 @@ export async function syncClassToCalendar(
       const mapping = findMapping(state, cls.id)
       if (mapping) {
         await api.delete(mapping.calendarEventId)
-        saveState(removeMapping(state, cls.id))
+        dropMapping(cls.id)
       }
       return
     }
@@ -398,7 +404,7 @@ export async function syncClassToCalendar(
       const existing = findMapping(state, cls.id)
       if (existing) {
         await api.delete(existing.calendarEventId)
-        saveState(removeMapping(state, cls.id))
+        dropMapping(cls.id)
       }
       return
     }
@@ -433,16 +439,16 @@ export async function syncClassToCalendar(
     if (existing) await api.delete(existing.calendarEventId)
     const result = await api.create(payload)
     if (result.success && result.id) {
-      saveState(upsertMapping(state, {
+      saveMapping({
         cortexId: cls.id,
         cortexType: 'class',
         calendarEventId: result.id,
         lastSyncedHash: hash,
         calendarLastModified: new Date().toISOString(),
-      }))
+      })
     } else if (existing) {
       // Old event is gone but recreate failed — drop the dangling mapping.
-      saveState(removeMapping(state, cls.id))
+      dropMapping(cls.id)
     }
   } catch (e) {
     console.error('[Cortex] Calendar sync error (class):', e)
@@ -482,11 +488,9 @@ export async function detectExternalChanges(): Promise<ExternalChange[]> {
       calEventMap.set(evt.id, evt)
     }
 
-    let updated = false
-    const newMappings = [...state.mappings]
+    const changed = new Map<string, CalendarMapping>()
 
-    for (let i = 0; i < newMappings.length; i++) {
-      const mapping = newMappings[i]
+    for (const mapping of state.mappings) {
       const calEvent = calEventMap.get(mapping.calendarEventId)
 
       if (!calEvent) {
@@ -511,8 +515,7 @@ export async function detectExternalChanges(): Promise<ExternalChange[]> {
               field: 'deadline',
               newValue: calDate,
             })
-            newMappings[i] = { ...mapping, lastSyncedHash: newHash, calendarLastModified: calEvent.lastModified }
-            updated = true
+            changed.set(mapping.cortexId, { ...mapping, lastSyncedHash: newHash, calendarLastModified: calEvent.lastModified })
           }
         } else if (mapping.cortexType === 'birthday') {
           const calDate2 = calEvent.startDate.slice(0, 10)
@@ -525,15 +528,19 @@ export async function detectExternalChanges(): Promise<ExternalChange[]> {
               field: 'birthday',
               newValue: calDate2,
             })
-            newMappings[i] = { ...mapping, lastSyncedHash: newHash, calendarLastModified: calEvent.lastModified }
-            updated = true
+            changed.set(mapping.cortexId, { ...mapping, lastSyncedHash: newHash, calendarLastModified: calEvent.lastModified })
           }
         }
       }
     }
 
-    if (updated) {
-      saveState({ ...state, mappings: newMappings, lastPolled: new Date().toISOString() })
+    if (changed.size > 0) {
+      const lastPolled = new Date().toISOString()
+      updateStoreValue(STORE_KEY, DEFAULT_STATE, (prev) => {
+        const current = normalizeState(prev)
+        const mappings = current.mappings.map((m) => changed.get(m.cortexId) ?? m)
+        return { ...current, mappings, lastPolled }
+      })
     }
 
     return changes
