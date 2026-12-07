@@ -291,3 +291,17 @@ test('a save from this window keeps mappings another client added meanwhile', as
 
   assert.deepEqual(storedMappings().map((m) => m.cortexId).sort(), ['c1', 'c2', 'c3'])
 })
+
+test('a sync right after another one sees the mapping it just saved', async () => {
+  const sync = await freshSync()
+  const assignment = { id: 'a1', name: 'Lab 3', courseId: 'c-eda', deadline: '2027-03-15', done: false }
+
+  await sync.syncAssignmentToCalendar(assignment, 'EDA', 'upsert')
+  // Renamed before the first save has been flushed to the store.
+  await sync.syncAssignmentToCalendar({ ...assignment, name: 'Lab 3 (graded)' }, 'EDA', 'upsert')
+  await settle()
+
+  assert.equal(calendar.created, 1, 'the second sync updates the event the first one made')
+  assert.equal(calendar.updated, 1)
+  assert.equal(storedMappings().length, 1)
+})
