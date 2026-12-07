@@ -2,7 +2,7 @@
 // Manages mappings between Cortex entities (assignments, birthdays) and Calendar.app events
 // Calendar.app syncs upstream to Google Calendar automatically
 
-import { readStore, updateStoreValue, writeStore } from './store'
+import { readStore, readStoreLatest, updateStoreValue, writeStore } from './store'
 import { localDate } from './date-utils'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -162,9 +162,10 @@ function syncHash(fields: Record<string, string | undefined>): string {
 // ─── State Management ─────────────────────────────────────────────────────────
 
 // Several clients write this table (the desktop window and browser/phone
-// clients on the HTTP API), so it is read fresh on every sync and each change
-// is saved as a functional update to its own entry. Writing back a cached
-// copy of the whole table would erase entries another client added.
+// clients on the HTTP API), so it is read fresh on every sync, with this
+// window's unflushed updates applied, and each change is saved as a functional
+// update to its own entry. Writing back a cached copy of the whole table would
+// erase entries another client added.
 let _syncLock = false
 
 function normalizeState(value: CalendarSyncState | null | undefined): CalendarSyncState {
@@ -173,7 +174,7 @@ function normalizeState(value: CalendarSyncState | null | undefined): CalendarSy
 }
 
 async function getState(): Promise<CalendarSyncState> {
-  return normalizeState(await readStore<CalendarSyncState>(STORE_KEY, DEFAULT_STATE))
+  return normalizeState(await readStoreLatest<CalendarSyncState>(STORE_KEY, DEFAULT_STATE))
 }
 
 function saveMapping(mapping: CalendarMapping): void {
@@ -325,7 +326,7 @@ function nextBirthdayOccurrence(birthday: string): Date {
 /**
  * Finds the birthday events Cortex already made for this contact, oldest first.
  * Reads only a few days around the next occurrence: the EventKit helper's
- * output is capped (~1 MiB) and wide ranges come back empty. Throws when the
+ * output is capped (~1 MiB) and wider reads fail. Throws when the
  * read fails, so a broken read never leads to creating another event.
  */
 async function findBirthdayEvents(
