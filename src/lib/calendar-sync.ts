@@ -130,9 +130,9 @@ export function deadlineTitle(courseName: string, assignmentName: string): strin
   return `${courseCode(courseName)} · ${assignmentName}`
 }
 
-/** Pulls the assignment id Cortex stamps into every deadline event's notes. */
-function markerId(notes: string | undefined): string | null {
-  const m = /cortex:assignment:(\S+)/.exec(notes || '')
+/** Pulls the entity id Cortex stamps into a deadline or birthday event's notes. */
+function markerId(kind: 'assignment' | 'birthday', notes: string | undefined): string | null {
+  const m = new RegExp(`cortex:${kind}:(\\S+)`).exec(notes || '')
   return m ? m[1] : null
 }
 
@@ -311,6 +311,41 @@ export async function syncAssignmentToCalendar(
   }
 }
 
+/** The contact's next birthday occurrence: the stored date, or its next anniversary on/after today. */
+function nextBirthdayOccurrence(birthday: string): Date {
+  const [y, m, d] = birthday.slice(0, 10).split('-').map(Number)
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  const stored = new Date(y, m - 1, d)
+  if (stored >= today) return stored
+  const thisYear = new Date(today.getFullYear(), m - 1, d)
+  return thisYear >= today ? thisYear : new Date(today.getFullYear() + 1, m - 1, d)
+}
+
+/**
+ * Finds the birthday events Cortex already made for this contact, oldest first.
+ * Reads only a few days around the next occurrence: the EventKit helper's
+ * output is capped (~1 MiB) and wide ranges come back empty. Throws when the
+ * read fails, so a broken read never leads to creating another event.
+ */
+async function findBirthdayEvents(
+  api: Awaited<ReturnType<typeof calendarAPI>>,
+  contact: ContactLike
+): Promise<CalendarEventResult[]> {
+  const day = nextBirthdayOccurrence(contact.birthday)
+  const events = await api.getEventsInRange(localDate(addDays(day, -2)), localDate(addDays(day, 3)))
+  if (!Array.isArray(events)) throw new Error('Birthday event lookup returned no event list')
+  // A range returns one entry per occurrence — dedupe by event id.
+  const found = new Map<string, CalendarEventResult>()
+  for (const evt of events as CalendarEventResult[]) {
+    if (evt.calendar !== BIRTHDAYS_CALENDAR) continue
+    if (markerId('birthday', evt.notes) !== contact.id) continue
+    if (!found.has(evt.id)) found.set(evt.id, evt)
+  }
+  return [...found.values()].sort((a, b) =>
+    (a.lastModified || '').localeCompare(b.lastModified || '') || a.id.localeCompare(b.id))
+}
+
 export async function syncBirthdayToCalendar(
   contact: ContactLike,
   action: 'upsert' | 'delete'
@@ -359,6 +394,23 @@ export async function syncBirthdayToCalendar(
     if (existing) {
       await api.update(existing.calendarEventId, payload)
       saveMapping({ ...existing, lastSyncedHash: hash, calendarLastModified: new Date().toISOString() })
+      return
+    }
+
+    // No mapping: adopt the event Cortex already made (from another client, or
+    // before the mapping was lost) instead of creating a duplicate.
+    const [found] = await findBirthdayEvents(api, contact)
+    if (found) {
+      const occurrence = localDate(new Date(found.startDate)).slice(5, 10)
+      const upToDate = found.title === title && occurrence === contact.birthday.slice(5, 10)
+      if (!upToDate) await api.update(found.id, payload)
+      saveMapping({
+        cortexId: contact.id,
+        cortexType: 'birthday',
+        calendarEventId: found.id,
+        lastSyncedHash: hash,
+        calendarLastModified: new Date().toISOString(),
+      })
     } else {
       const result = await api.create(payload)
       if (result.success && result.id) {
@@ -622,7 +674,7 @@ export async function pruneOrphanDeadlineEvents(assignments: AssignmentLike[]): 
       const events: CalendarEventResult[] = (await api.getEventsInRange(localDate(from), localDate(to))) || []
       for (const evt of events) {
         if (evt.calendar !== EXAMS_CALENDAR) continue
-        const id = markerId(evt.notes)
+        const id = markerId('assignment', evt.notes)
         if (!id) continue                                  // hand-made event — not ours to delete
         const keep = mapped.get(id)
         // Stale id, or a duplicate alongside the event we actually track.
