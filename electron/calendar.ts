@@ -491,7 +491,12 @@ export function deleteCalendarEvent(eventId: string): Promise<{ success: boolean
 // looked like "no events" would make it create a duplicate.
 export function getEventsInRange(start: string, end: string): Promise<CalendarEventFull[]> {
   return runCalHelper(['read-range', start, end]).then((stdout) => {
-    return JSON.parse(stdout) as CalendarEventFull[]
+    try {
+      return JSON.parse(stdout) as CalendarEventFull[]
+    } catch (e) {
+      console.error('[Cortex] Read range parse error:', e)
+      throw e
+    }
   })
 }
 
