@@ -486,12 +486,12 @@ export function deleteCalendarEvent(eventId: string): Promise<{ success: boolean
   })
 }
 
+// A failed read rejects so callers can tell it apart from an empty calendar.
+// The birthday sync creates an event when it finds none, so a timeout that
+// looked like "no events" would make it create a duplicate.
 export function getEventsInRange(start: string, end: string): Promise<CalendarEventFull[]> {
   return runCalHelper(['read-range', start, end]).then((stdout) => {
     return JSON.parse(stdout) as CalendarEventFull[]
-  }).catch((e) => {
-    console.error('[Cortex] Read range error:', e)
-    return []
   })
 }
 
