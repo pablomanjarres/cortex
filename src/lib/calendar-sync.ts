@@ -652,8 +652,10 @@ export async function detectExternalChanges(current: PullSnapshot): Promise<Exte
         continue
       }
 
-      // Check if calendar event was modified since last sync
-      if (calEvent.lastModified && calEvent.lastModified > mapping.calendarLastModified) {
+      // Only a save after Cortex last synced the event can be a change made in
+      // the calendar. Compared as instants: as text, EventKit's "…:12Z" sorts
+      // after Cortex's "…:12.345Z", though it is the earlier time.
+      if (Date.parse(calEvent.lastModified) > Date.parse(mapping.calendarLastModified)) {
         // All-day events start at local midnight, which east of UTC is the
         // previous UTC day, so the day is read in local time.
         const day = localDate(new Date(calEvent.startDate))
