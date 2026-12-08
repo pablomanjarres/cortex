@@ -13,6 +13,7 @@ import {
   type ClassLike,
   type ContactLike,
   type CourseLike,
+  type ExternalChange,
 } from './calendar-sync'
 
 // A corrupted key (e.g. a JSON string where an array lives) must degrade to
@@ -85,58 +86,61 @@ export function useCalendarSync() {
     return () => clearTimeout(timeout)
   }, [])
 
-  // Periodic polling for external changes
+  // Periodic polling for external changes: first poll after 10s, then every 5 min
   useEffect(() => {
-    const poll = async () => {
-      try {
-        // Reconcile the class schedule so classes added/removed via MCP (which
-        // writes cortex-classes directly) reach the calendar without an app restart.
-        const classes = asArray<ClassLike>(await readStore<ClassLike[]>('cortex-classes', []), 'corrupt:cortex-classes')
-        await reconcileClasses(classes)
-
-        // Same for assignments: MCP-written deadlines (write_data on
-        // cortex-student-assignments) must reach the calendar without waiting
-        // for a relaunch. reconcileAssignments hash-compares against the sync
-        // state, so unchanged items are no-ops.
-        const polledAssignments = asArray<AssignmentLike>(await readStore<AssignmentLike[]>('cortex-student-assignments', []), 'corrupt:cortex-student-assignments')
-        if (polledAssignments.length > 0) {
-          await reconcileAssignments(polledAssignments, await loadCourses())
-        }
-
-        const changes = await detectExternalChanges()
-        if (changes.length === 0) return
-
-        // Apply external changes to the store directly
-        for (const ch of changes) {
-          if (ch.cortexType === 'assignment' && ch.field === 'deadline' && ch.newValue) {
-            // Skip (don't coerce) on a corrupt read: writing [] back would
-            // clobber the corrupt-but-recoverable stored value.
-            const assignments = await readStore<AssignmentLike[]>('cortex-student-assignments', [])
-            if (Array.isArray(assignments)) {
-              writeStore('cortex-student-assignments', assignments.map((a) =>
-                a.id === ch.cortexId ? { ...a, deadline: ch.newValue } : a
-              ))
-            } else reportSyncHealth('writeback:cortex-student-assignments', 'expected array, skipping external-change writeback')
-          }
-          if (ch.cortexType === 'birthday' && ch.field === 'birthday' && ch.newValue) {
-            const contacts = await readStore<ContactLike[]>('cortex-contacts', [])
-            if (Array.isArray(contacts)) {
-              writeStore('cortex-contacts', contacts.map((c) =>
-                c.id === ch.cortexId ? { ...c, birthday: ch.newValue! } : c
-              ))
-            } else reportSyncHealth('writeback:cortex-contacts', 'expected array, skipping external-change writeback')
-          }
-        }
-        console.log(`[Cortex] Calendar sync: ${changes.length} external changes applied`)
-      } catch (e) {
-        console.error('[Cortex] Calendar poll error:', e)
-        reportSyncHealth('poll', e)
-      }
-    }
-
-    // First poll after 10s, then every 5 min
-    const timeout = setTimeout(poll, 10000)
-    const interval = setInterval(poll, 5 * 60 * 1000)
+    const timeout = setTimeout(pollCalendar, 10000)
+    const interval = setInterval(pollCalendar, 5 * 60 * 1000)
     return () => { clearTimeout(timeout); clearInterval(interval) }
   }, [])
+}
+
+/** Writes the changes found in the calendar into the Cortex stores. */
+export async function applyExternalChanges(changes: ExternalChange[]): Promise<void> {
+  for (const ch of changes) {
+    if (ch.cortexType === 'assignment' && ch.field === 'deadline' && ch.newValue) {
+      // Skip (don't coerce) on a corrupt read: writing [] back would
+      // clobber the corrupt-but-recoverable stored value.
+      const assignments = await readStore<AssignmentLike[]>('cortex-student-assignments', [])
+      if (Array.isArray(assignments)) {
+        writeStore('cortex-student-assignments', assignments.map((a) =>
+          a.id === ch.cortexId ? { ...a, deadline: ch.newValue } : a
+        ))
+      } else reportSyncHealth('writeback:cortex-student-assignments', 'expected array, skipping external-change writeback')
+    }
+    if (ch.cortexType === 'birthday' && ch.field === 'birthday' && ch.newValue) {
+      const contacts = await readStore<ContactLike[]>('cortex-contacts', [])
+      if (Array.isArray(contacts)) {
+        writeStore('cortex-contacts', contacts.map((c) =>
+          c.id === ch.cortexId ? { ...c, birthday: ch.newValue! } : c
+        ))
+      } else reportSyncHealth('writeback:cortex-contacts', 'expected array, skipping external-change writeback')
+    }
+  }
+}
+
+/** One poll: sends what changed in Cortex to the calendar, then pulls what changed in the calendar. */
+export async function pollCalendar(): Promise<void> {
+  try {
+    // Reconcile the class schedule so classes added/removed via MCP (which
+    // writes cortex-classes directly) reach the calendar without an app restart.
+    const classes = asArray<ClassLike>(await readStore<ClassLike[]>('cortex-classes', []), 'corrupt:cortex-classes')
+    await reconcileClasses(classes)
+
+    // Same for assignments: MCP-written deadlines (write_data on
+    // cortex-student-assignments) must reach the calendar without waiting
+    // for a relaunch. reconcileAssignments hash-compares against the sync
+    // state, so unchanged items are no-ops.
+    const polledAssignments = asArray<AssignmentLike>(await readStore<AssignmentLike[]>('cortex-student-assignments', []), 'corrupt:cortex-student-assignments')
+    if (polledAssignments.length > 0) {
+      await reconcileAssignments(polledAssignments, await loadCourses())
+    }
+
+    const changes = await detectExternalChanges()
+    if (changes.length === 0) return
+    await applyExternalChanges(changes)
+    console.log(`[Cortex] Calendar sync: ${changes.length} external changes applied`)
+  } catch (e) {
+    console.error('[Cortex] Calendar poll error:', e)
+    reportSyncHealth('poll', e)
+  }
 }
