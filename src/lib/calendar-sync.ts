@@ -15,6 +15,7 @@ interface CalendarEventPayload {
   calendar?: string
   notes?: string
   recurrence?: string
+  skipDates?: string[] // "YYYY-MM-DD" occurrences of the series to leave out
   calendarColor?: string
   createCalendarIfMissing?: boolean
 }
@@ -90,6 +91,7 @@ interface ClassLike {
   room?: string
   termStart: string // "YYYY-MM-DD" — first week of classes
   termEnd: string   // "YYYY-MM-DD" — last week of classes (recurrence stops here)
+  skipDates?: string[] // "YYYY-MM-DD" days with no class, e.g. public holidays
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -146,6 +148,22 @@ function firstClassDate(termStart: string, days: number[]): string {
     if (days.includes(monIdx)) return localDate(d)
   }
   return termStart
+}
+
+/**
+ * The skip dates that remove a meeting: real dates inside the term that fall
+ * on one of the class's weekdays, sorted and without repeats. Any other entry
+ * can't change the series, so it doesn't count.
+ */
+export function classSkipDates(cls: Pick<ClassLike, 'days' | 'termStart' | 'termEnd' | 'skipDates'>): string[] {
+  const meetings = new Set<string>()
+  for (const date of cls.skipDates ?? []) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < cls.termStart || date > cls.termEnd) continue
+    const day = new Date(`${date}T00:00:00`)
+    if (localDate(day) !== date) continue // e.g. 2027-02-30
+    if (cls.days.includes((day.getDay() + 6) % 7)) meetings.add(date)
+  }
+  return [...meetings].sort()
 }
 
 // ─── Hash ─────────────────────────────────────────────────────────────────────
@@ -471,7 +489,10 @@ export async function syncClassToCalendar(
 
     const title = `Class: ${cls.courseName.trim()}${cls.room ? ` · ${cls.room}` : ''}`
     const notes = `cortex:class:${cls.id}${cls.room ? `\nRoom: ${cls.room}` : ''}`
-    const hash = syncHash({ title, startISO, endISO, recurrence, notes })
+    const skipDates = classSkipDates({ ...cls, days: validDays })
+    // Only classes that skip a meeting hash it, so series synced before skip
+    // dates existed keep their hash and aren't replaced.
+    const hash = syncHash({ title, startISO, endISO, recurrence, notes, ...(skipDates.length ? { skipDates: skipDates.join(',') } : {}) })
     const existing = findMapping(state, cls.id)
     if (existing && existing.lastSyncedHash === hash) return
 
@@ -485,12 +506,18 @@ export async function syncClassToCalendar(
       createCalendarIfMissing: true,
       notes,
       recurrence,
+      ...(skipDates.length ? { skipDates } : {}),
     }
 
     // Recurrence/day/time changes can't be reliably patched in place, so replace
     // the event: delete the stale one, then create fresh.
     if (existing) await api.delete(existing.calendarEventId)
     const result = await api.create(payload)
+    // The series is saved even when a meeting couldn't be removed; record which
+    // ones still show rather than replacing the series again on every poll.
+    if (result.missedDates?.length) {
+      reportSyncHealth('class-skip', `${cls.courseName.trim()} still meets on ${result.missedDates.join(', ')}`)
+    }
     if (result.success && result.id) {
       saveMapping({
         cortexId: cls.id,

@@ -49,6 +49,7 @@ interface ClassData {
   room?: string
   termStart: string
   termEnd: string
+  skipDates?: string[]
 }
 
 // Legacy fallback for event titles — only used if the courses store is empty.
