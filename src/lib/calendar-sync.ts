@@ -2,7 +2,7 @@
 // Manages mappings between Cortex entities (assignments, birthdays) and Calendar.app events
 // Calendar.app syncs upstream to Google Calendar automatically
 
-import { readStore, readStoreLatest, updateStoreValue, writeStore } from './store'
+import { readStoreLatest, updateStoreValue } from './store'
 import { localDate } from './date-utils'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -56,9 +56,10 @@ export function reportSyncHealth(context: string, error?: unknown): void {
     at: new Date().toISOString(),
     ...(error !== undefined ? { error: error instanceof Error ? `${error.name}: ${error.message}` : String(error) } : {}),
   }
-  readStore<Record<string, unknown>>(HEALTH_KEY, {}).then((prev) => {
-    writeStore(HEALTH_KEY, { ...prev, [error !== undefined ? 'lastError' : 'lastOk']: entry })
-  }).catch(() => { /* health reporting must never throw */ })
+  // A functional update, so a record made just before is kept, not overwritten.
+  try {
+    updateStoreValue<Record<string, unknown>>(HEALTH_KEY, {}, (prev) => ({ ...prev, [error !== undefined ? 'lastError' : 'lastOk']: entry }))
+  } catch { /* health reporting must never throw */ }
 }
 
 // The shapes sync needs from each store; use-calendar-sync reads the stores with these.
