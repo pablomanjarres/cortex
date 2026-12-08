@@ -599,7 +599,27 @@ export interface ExternalChange {
   newValue?: string
 }
 
-export async function detectExternalChanges(): Promise<ExternalChange[]> {
+/** The Cortex values a pull compares the calendar with. */
+export interface PullSnapshot {
+  assignments: AssignmentLike[]
+  contacts: ContactLike[]
+}
+
+/**
+ * The birthday a calendar day says, or null when it says the stored one. A
+ * birthday event shows this year's occurrence, so only its month and day can
+ * move the birthday: the birth year always stays.
+ */
+function birthdayFromCalendar(stored: string, day: string): string | null {
+  const monthDay = day.slice(5)
+  return stored.slice(5, 10) === monthDay ? null : `${stored.slice(0, 4)}-${monthDay}`
+}
+
+/**
+ * Finds the deadlines and birthdays moved in the calendar since Cortex last
+ * synced them. Each change carries the stored value it was compared with.
+ */
+export async function detectExternalChanges(current: PullSnapshot): Promise<ExternalChange[]> {
   if (_syncLock) return []
   _syncLock = true
   try {
@@ -619,6 +639,8 @@ export async function detectExternalChanges(): Promise<ExternalChange[]> {
       calEventMap.set(evt.id, evt)
     }
 
+    const deadlines = new Map(current.assignments.map((a) => [a.id, a.deadline]))
+    const birthdays = new Map(current.contacts.map((c) => [c.id, c.birthday]))
     const changed = new Map<string, CalendarMapping>()
 
     for (const mapping of state.mappings) {
@@ -632,34 +654,22 @@ export async function detectExternalChanges(): Promise<ExternalChange[]> {
 
       // Check if calendar event was modified since last sync
       if (calEvent.lastModified && calEvent.lastModified > mapping.calendarLastModified) {
-        const calDate = calEvent.startDate.slice(0, 10)
+        // All-day events start at local midnight, which east of UTC is the
+        // previous UTC day, so the day is read in local time.
+        const day = localDate(new Date(calEvent.startDate))
 
         if (mapping.cortexType === 'assignment') {
-          // Check if deadline changed
-          const currentHash = mapping.lastSyncedHash
-          const title = calEvent.title
-          const newHash = syncHash({ title, deadline: calDate })
-          if (newHash !== currentHash) {
-            changes.push({
-              cortexId: mapping.cortexId,
-              cortexType: 'assignment',
-              field: 'deadline',
-              newValue: calDate,
-            })
-            changed.set(mappingKey(mapping), { ...mapping, lastSyncedHash: newHash, calendarLastModified: calEvent.lastModified })
+          const deadline = deadlines.get(mapping.cortexId)
+          if (deadline && deadline !== day) {
+            changes.push({ cortexId: mapping.cortexId, cortexType: 'assignment', field: 'deadline', oldValue: deadline, newValue: day })
+            changed.set(mappingKey(mapping), { ...mapping, lastSyncedHash: syncHash({ title: calEvent.title, deadline: day }), calendarLastModified: calEvent.lastModified })
           }
         } else if (mapping.cortexType === 'birthday') {
-          const calDate2 = calEvent.startDate.slice(0, 10)
-          const title = calEvent.title
-          const newHash = syncHash({ title, birthday: calDate2 })
-          if (newHash !== mapping.lastSyncedHash) {
-            changes.push({
-              cortexId: mapping.cortexId,
-              cortexType: 'birthday',
-              field: 'birthday',
-              newValue: calDate2,
-            })
-            changed.set(mappingKey(mapping), { ...mapping, lastSyncedHash: newHash, calendarLastModified: calEvent.lastModified })
+          const stored = birthdays.get(mapping.cortexId)
+          const birthday = stored ? birthdayFromCalendar(stored, day) : null
+          if (stored && birthday) {
+            changes.push({ cortexId: mapping.cortexId, cortexType: 'birthday', field: 'birthday', oldValue: stored, newValue: birthday })
+            changed.set(mappingKey(mapping), { ...mapping, lastSyncedHash: syncHash({ title: calEvent.title, birthday }), calendarLastModified: calEvent.lastModified })
           }
         }
       }

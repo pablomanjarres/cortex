@@ -135,7 +135,8 @@ export async function pollCalendar(): Promise<void> {
       await reconcileAssignments(polledAssignments, await loadCourses())
     }
 
-    const changes = await detectExternalChanges()
+    const contacts = asArray<ContactLike>(await readStore<ContactLike[]>('cortex-contacts', []), 'corrupt:cortex-contacts')
+    const changes = await detectExternalChanges({ assignments: polledAssignments, contacts })
     if (changes.length === 0) return
     await applyExternalChanges(changes)
     console.log(`[Cortex] Calendar sync: ${changes.length} external changes applied`)
