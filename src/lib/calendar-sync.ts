@@ -133,10 +133,26 @@ export function deadlineTitle(courseName: string, assignmentName: string): strin
   return `${courseCode(courseName)} · ${assignmentName}`
 }
 
+type MarkerKind = 'assignment' | 'birthday' | 'class'
+
 /** Pulls the entity id Cortex stamps into a deadline, birthday or class event's notes. */
-function markerId(kind: 'assignment' | 'birthday' | 'class', notes: string | undefined): string | null {
+function markerId(kind: MarkerKind, notes: string | undefined): string | null {
   const m = new RegExp(`cortex:${kind}:(\\S+)`).exec(notes || '')
   return m ? m[1] : null
+}
+
+/**
+ * The events in `calendar` that carry this entity's marker, each once: a range
+ * read returns one entry per occurrence of a recurring event. Throws when the
+ * read gave no list, so a failed read never looks like an empty calendar.
+ */
+function markedEvents(events: unknown, calendar: string, kind: MarkerKind, id: string): CalendarEventResult[] {
+  if (!Array.isArray(events)) throw new Error(`Calendar lookup for ${kind} ${id} returned no event list`)
+  const found = new Map<string, CalendarEventResult>()
+  for (const evt of events as CalendarEventResult[]) {
+    if (evt.calendar === calendar && markerId(kind, evt.notes) === id && !found.has(evt.id)) found.set(evt.id, evt)
+  }
+  return [...found.values()]
 }
 
 // First calendar date on/after termStart whose weekday is one of `days`.
@@ -344,9 +360,8 @@ function nextBirthdayOccurrence(birthday: string): Date {
 
 /**
  * Finds the birthday events Cortex already made for this contact, oldest first.
- * Reads only a few days around the next occurrence: the EventKit helper's
- * output is capped (~1 MiB) and wider reads fail. Throws when the
- * read fails, so a broken read never leads to creating another event.
+ * The few days around the next occurrence are enough to find them. Throws when
+ * the read fails, so a broken read never leads to creating another event.
  */
 async function findBirthdayEvents(
   api: Awaited<ReturnType<typeof calendarAPI>>,
@@ -354,15 +369,7 @@ async function findBirthdayEvents(
 ): Promise<CalendarEventResult[]> {
   const day = nextBirthdayOccurrence(contact.birthday)
   const events = await api.getEventsInRange(localDate(addDays(day, -2)), localDate(addDays(day, 3)))
-  if (!Array.isArray(events)) throw new Error('Birthday event lookup returned no event list')
-  // A range returns one entry per occurrence — dedupe by event id.
-  const found = new Map<string, CalendarEventResult>()
-  for (const evt of events as CalendarEventResult[]) {
-    if (evt.calendar !== BIRTHDAYS_CALENDAR) continue
-    if (markerId('birthday', evt.notes) !== contact.id) continue
-    if (!found.has(evt.id)) found.set(evt.id, evt)
-  }
-  return [...found.values()].sort((a, b) =>
+  return markedEvents(events, BIRTHDAYS_CALENDAR, 'birthday', contact.id).sort((a, b) =>
     (a.lastModified || '').localeCompare(b.lastModified || '') || a.id.localeCompare(b.id))
 }
 
@@ -462,13 +469,7 @@ async function findClassSeries(
 ): Promise<string[]> {
   const dayAfterTerm = addDays(new Date(`${cls.termEnd}T00:00:00`), 1)
   const events = await api.getEventsInRange(cls.termStart, localDate(dayAfterTerm))
-  if (!Array.isArray(events)) throw new Error('Class series lookup returned no event list')
-  // A range returns one entry per meeting — dedupe by series id.
-  const ids = new Set<string>()
-  for (const evt of events as CalendarEventResult[]) {
-    if (evt.calendar === CLASSES_CALENDAR && markerId('class', evt.notes) === cls.id) ids.add(evt.id)
-  }
-  return [...ids]
+  return markedEvents(events, CLASSES_CALENDAR, 'class', cls.id).map((evt) => evt.id)
 }
 
 /**
