@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { backend, calendar, editInCalendar, mappingFor, settle, useCalendarSyncHarness, writeFromOtherClient } from './calendar-sync-harness.mts'
+import { backend, calendar, editInCalendar, HEALTH_KEY, mappingFor, settle, useCalendarSyncHarness, writeFromOtherClient } from './calendar-sync-harness.mts'
 
 // East of UTC an all-day event starts on the previous UTC day, so a pull that
 // read UTC dates would see every birthday and deadline one day early.
@@ -118,4 +118,70 @@ test('a deadline event renamed in the calendar keeps its date', async () => {
   await settle()
 
   assert.deepEqual(stored<Assignment[]>(ASSIGNMENTS), [labDue(20)])
+})
+
+test('an event saved in the same second Cortex recorded its sync is not a calendar change', async () => {
+  const { sync } = await app()
+  const event = await syncedDeadline(labDue(20))
+  // EventKit reports save times to the second; Cortex records its syncs to the millisecond.
+  calendar.events.get(event)!.lastModified = mappingFor('a1')!.calendarLastModified.replace(/\.\d{3}Z$/, 'Z')
+
+  // Moved in Cortex since, and not sent to the calendar yet.
+  const changes = await sync.detectExternalChanges({ assignments: [labDue(25)], contacts: [] })
+
+  assert.deepEqual(changes, [])
+})
+
+test('a pull that read the calendar is recorded as the last good sync', async () => {
+  const { pollCalendar } = await app()
+  seed(CONTACTS, [ana])
+  await syncedBirthday(ana)
+
+  await pollCalendar()
+  await settle()
+
+  assert.equal(stored<{ lastOk?: { context: string } }>(HEALTH_KEY)?.lastOk?.context, 'external-pull')
+})
+
+// ─── How pulled changes are written ────────────────────────────────────────────
+
+test('two birthdays moved in the calendar are both pulled', async () => {
+  const { pollCalendar } = await app()
+  const luis: Contact = { id: 'p10', name: 'Luis Mora', birthday: '2001-07-09' }
+  seed(CONTACTS, [ana, luis])
+  editInCalendar(await syncedBirthday(ana), { startDate: '1998-03-20' })
+  editInCalendar(await syncedBirthday(luis), { startDate: '2001-07-11' })
+
+  await pollCalendar()
+  await settle()
+
+  assert.deepEqual(stored<Contact[]>(CONTACTS).map((c) => c.birthday), ['1998-03-20', '2001-07-11'])
+})
+
+test('a pulled birthday keeps an edit another client made to the contacts meanwhile', async () => {
+  const { pollCalendar } = await app()
+  const bea: Contact = { id: 'c2', name: 'Bea Ruiz', birthday: '' }
+  seed(CONTACTS, [ana, bea])
+  editInCalendar(await syncedBirthday(ana), { startDate: '1998-03-20' })
+
+  await pollCalendar() // the pulled birthday is queued, not saved yet
+  writeFromOtherClient<Contact[]>(CONTACTS, (contacts) => contacts.map((c) => (c.id === bea.id ? { ...c, name: 'Bea Ruiz Gil' } : c)))
+  await settle()
+
+  assert.deepEqual(stored<Contact[]>(CONTACTS), [{ ...ana, birthday: '1998-03-20' }, { ...bea, name: 'Bea Ruiz Gil' }])
+})
+
+test('a pulled change never overwrites a value edited after the pull read it', async () => {
+  const { applyExternalChanges } = await app()
+  seed(CONTACTS, [{ ...ana, birthday: '1999-05-05' }])
+  seed(ASSIGNMENTS, [labDue(30)])
+
+  await applyExternalChanges([
+    { cortexId: ana.id, cortexType: 'birthday', field: 'birthday', oldValue: '1998-03-15', newValue: '1998-03-20' },
+    { cortexId: 'a1', cortexType: 'assignment', field: 'deadline', oldValue: dayFromToday(20), newValue: dayFromToday(22) },
+  ])
+  await settle()
+
+  assert.deepEqual(stored<Contact[]>(CONTACTS), [{ ...ana, birthday: '1999-05-05' }])
+  assert.deepEqual(stored<Assignment[]>(ASSIGNMENTS), [labDue(30)])
 })
