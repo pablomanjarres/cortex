@@ -613,7 +613,14 @@ export interface PullSnapshot {
  */
 function birthdayFromCalendar(stored: string, day: string): string | null {
   const monthDay = day.slice(5)
-  return stored.slice(5, 10) === monthDay ? null : `${stored.slice(0, 4)}-${monthDay}`
+  if (stored.slice(5, 10) === monthDay) return null
+  // In a year without 29 February, its birthday shows on the 28th or on 1 March.
+  if (stored.slice(5, 10) === '02-29' && !isLeapYear(Number(day.slice(0, 4))) && (monthDay === '02-28' || monthDay === '03-01')) return null
+  return `${stored.slice(0, 4)}-${monthDay}`
+}
+
+function isLeapYear(year: number): boolean {
+  return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0
 }
 
 /**
