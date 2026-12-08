@@ -2,7 +2,7 @@
 // Handles initial reconciliation + periodic polling for external changes
 
 import { useEffect, useRef } from 'react'
-import { readStore, updateStoreValue } from './store'
+import { readStore, readStoreLatest, updateStoreValue } from './store'
 import {
   reconcileAssignments,
   reconcileBirthdays,
@@ -124,26 +124,30 @@ export function applyExternalChanges(changes: ExternalChange[]): void {
   }
 }
 
-/** One poll: sends what changed in Cortex to the calendar, then pulls what changed in the calendar. */
+/**
+ * One poll: sends what changed in Cortex to the calendar, then pulls what
+ * changed in the calendar. It reads the lists with edits not saved yet, so it
+ * never sends an older value than the one the app has just sent.
+ */
 export async function pollCalendar(): Promise<void> {
   try {
     // Reconcile the class schedule so classes added/removed via MCP (which
     // writes cortex-classes directly) reach the calendar without an app restart.
-    const classes = asArray<ClassLike>(await readStore<ClassLike[]>('cortex-classes', []), 'corrupt:cortex-classes')
+    const classes = asArray<ClassLike>(await readStoreLatest<ClassLike[]>('cortex-classes', []), 'corrupt:cortex-classes')
     await reconcileClasses(classes)
 
     // Same for assignments: MCP-written deadlines (write_data on
     // cortex-student-assignments) must reach the calendar without waiting
     // for a relaunch. reconcileAssignments hash-compares against the sync
     // state, so unchanged items are no-ops.
-    const polledAssignments = asArray<AssignmentLike>(await readStore<AssignmentLike[]>('cortex-student-assignments', []), 'corrupt:cortex-student-assignments')
+    const polledAssignments = asArray<AssignmentLike>(await readStoreLatest<AssignmentLike[]>('cortex-student-assignments', []), 'corrupt:cortex-student-assignments')
     if (polledAssignments.length > 0) {
       await reconcileAssignments(polledAssignments, await loadCourses())
     }
 
     // Birthdays too (the MCP server writes cortex-contacts directly), before
     // the pull: a birthday not sent yet would read as moved in the calendar.
-    const contacts = asArray<ContactLike>(await readStore<ContactLike[]>('cortex-contacts', []), 'corrupt:cortex-contacts')
+    const contacts = asArray<ContactLike>(await readStoreLatest<ContactLike[]>('cortex-contacts', []), 'corrupt:cortex-contacts')
     if (contacts.length > 0) {
       await reconcileBirthdays(contacts)
     }
