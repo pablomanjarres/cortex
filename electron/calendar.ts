@@ -34,6 +34,7 @@ export interface CreateEventPayload {
   calendar?: string    // calendar title to target
   notes?: string
   recurrence?: string  // e.g. "FREQ=YEARLY", or "FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20261128"
+  skipDates?: string[] // YYYY-MM-DD occurrences of the recurring event to leave out
   calendarColor?: string          // hex (e.g. "#8B5CF6") for a calendar created on demand
   createCalendarIfMissing?: boolean // create the target calendar (with calendarColor) if it doesn't exist
 }
@@ -290,12 +291,35 @@ case "create":
 
     do {
         try store.save(event, span: .thisEvent)
-        let id = event.calendarItemIdentifier ?? ""
-        print("{\\"success\\":true,\\"id\\":\\(jsonString(id))}")
     } catch {
         print("{\\"success\\":false,\\"error\\":\\(jsonString(error.localizedDescription))}")
         exit(1)
     }
+    let id = event.calendarItemIdentifier ?? ""
+
+    // skipDates (YYYY-MM-DD) leave single meetings out of a recurring series,
+    // e.g. a class on a public holiday. Removing an occurrence with .thisEvent
+    // stores it as an exception on the series. Dates with no occurrence to
+    // remove are reported back as missedDates.
+    var missed: [String] = []
+    if recurrence != nil, let skips = input["skipDates"] as? [String], !skips.isEmpty {
+        for ymd in skips {
+            guard let day = dayFmt.date(from: ymd) else { missed.append(ymd); continue }
+            let from = Calendar.current.startOfDay(for: day)
+            let to = Calendar.current.date(byAdding: .day, value: 1, to: from)!
+            let pred = store.predicateForEvents(withStart: from, end: to, calendars: [event.calendar])
+            let hits = store.events(matching: pred).filter { $0.eventIdentifier == event.eventIdentifier }
+            if hits.isEmpty { missed.append(ymd); continue }
+            do {
+                for hit in hits { try store.remove(hit, span: .thisEvent, commit: false) }
+            } catch {
+                missed.append(ymd)
+            }
+        }
+        do { try store.commit() } catch { missed = skips }
+    }
+    let missedJson = missed.map { jsonString($0) }.joined(separator: ",")
+    print("{\\"success\\":true,\\"id\\":\\(jsonString(id)),\\"missedDates\\":[\\(missedJson)]}")
 
 case "update":
     guard args.count > 2 else {
@@ -454,11 +478,13 @@ export function getTodayEvents(): Promise<CalendarEvent[]> {
   }).catch(() => [])
 }
 
-export function createCalendarEvent(payload: CreateEventPayload): Promise<{ id: string; success: boolean }> {
+export function createCalendarEvent(payload: CreateEventPayload): Promise<{ id: string; success: boolean; missedDates?: string[] }> {
   const input = JSON.stringify(payload)
   return runCalHelper(['create'], input).then((stdout) => {
     const result = JSON.parse(stdout)
-    return { id: result.id || '', success: result.success === true }
+    // Skip dates the helper found no occurrence for, so they still show.
+    const missedDates = Array.isArray(result.missedDates) ? result.missedDates.filter((d: unknown) => typeof d === 'string') : []
+    return { id: result.id || '', success: result.success === true, ...(missedDates.length ? { missedDates } : {}) }
   }).catch((e) => {
     console.error('[Cortex] Create event error:', e)
     return { id: '', success: false }
