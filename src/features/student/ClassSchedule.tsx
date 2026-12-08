@@ -5,8 +5,9 @@ import { WidgetCard } from '@/components/widgets/WidgetCard'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Chip } from '@/components/ui/chip'
-import { syncClassToCalendar } from '@/lib/calendar-sync'
-import { Plus, X, Pencil, Check, Clock, MapPin } from 'lucide-react'
+import { DateListInput } from '@/components/shared/DateListInput'
+import { classSkipDates, syncClassToCalendar } from '@/lib/calendar-sync'
+import { Plus, X, Pencil, Check, Clock, MapPin, CalendarOff } from 'lucide-react'
 
 // A recurring weekly class. Saved in the `cortex-classes` store and pushed to the
 // calendar as a weekly-recurring event (via syncClassToCalendar).
@@ -20,6 +21,7 @@ export interface ClassMeeting {
   room?: string
   termStart: string   // "YYYY-MM-DD"
   termEnd: string     // "YYYY-MM-DD"
+  skipDates?: string[] // "YYYY-MM-DD" days with no class, e.g. public holidays
 }
 
 const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
@@ -34,6 +36,7 @@ interface Draft {
   room: string
   termStart: string
   termEnd: string
+  skipDates: string[]
 }
 
 interface Props {
@@ -52,6 +55,7 @@ export function ClassSchedule({ courses }: Props) {
     room: '',
     termStart: DEFAULT_TERM_START,
     termEnd: DEFAULT_TERM_END,
+    skipDates: [],
   })
 
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -78,6 +82,7 @@ export function ClassSchedule({ courses }: Props) {
       room: draft.room.trim() || undefined,
       termStart: draft.termStart,
       termEnd: draft.termEnd,
+      ...(draft.skipDates.length ? { skipDates: draft.skipDates } : {}),
     }
     setClasses((prev) => {
       const idx = prev.findIndex((c) => c.id === record.id)
@@ -107,6 +112,7 @@ export function ClassSchedule({ courses }: Props) {
       room: c.room ?? '',
       termStart: c.termStart,
       termEnd: c.termEnd,
+      skipDates: c.skipDates ?? [],
     })
   }
 
@@ -130,6 +136,12 @@ export function ClassSchedule({ courses }: Props) {
   )
 
   const canSave = !!draft.courseId && draft.days.length > 0 && !!draft.startTime
+
+  // Counts only the skip dates that remove a meeting, the same ones the calendar leaves out.
+  const offLabel = (c: ClassMeeting) => {
+    const off = classSkipDates(c).length
+    return off ? ` · ${off} ${off === 1 ? 'day' : 'days'} off` : ''
+  }
 
   const renderForm = () => (
     <div className="flex flex-col gap-2.5 rounded-md border border-border bg-muted/20 p-3">
@@ -180,6 +192,13 @@ export function ClassSchedule({ courses }: Props) {
           <span>→</span>
           <Input type="date" value={draft.termEnd} onChange={(e) => setDraft((p) => ({ ...p, termEnd: e.target.value }))} aria-label="Term end" className="w-36 font-mono text-xs" />
         </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+        <CalendarOff className="h-3.5 w-3.5" />
+        <span>No class on</span>
+        <DateListInput value={draft.skipDates} onChange={(skipDates) => setDraft((p) => ({ ...p, skipDates }))} label="Day with no class" />
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
         <div className="ml-auto flex items-center gap-2">
           <Button size="sm" onClick={save} disabled={!canSave}>
             <Check /> {editingId ? 'Save' : 'Add'}
@@ -221,6 +240,7 @@ export function ClassSchedule({ courses }: Props) {
                 <div className="font-mono text-2xs tabular-nums text-muted-foreground">
                   {c.startTime}–{c.endTime}
                   {c.room ? ` · ${c.room}` : ''}
+                  {offLabel(c)}
                 </div>
               </div>
               <div className="flex items-center gap-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
