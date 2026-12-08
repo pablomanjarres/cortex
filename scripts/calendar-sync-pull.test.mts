@@ -132,6 +132,18 @@ test('an event saved in the same second Cortex recorded its sync is not a calend
   assert.deepEqual(changes, [])
 })
 
+test('a 29 February birthday keeps its day in a year without one', async () => {
+  const { pollCalendar } = await app()
+  const leo: Contact = { id: 'p7', name: 'Leo Gil', birthday: '2000-02-29' }
+  seed(CONTACTS, [leo])
+  editInCalendar(await syncedBirthday(leo), { title: 'Birthday: Leo Gil (party at 8)' })
+
+  await pollCalendar()
+  await settle()
+
+  assert.deepEqual(stored<Contact[]>(CONTACTS), [leo])
+})
+
 test('a pull that read the calendar is recorded as the last good sync', async () => {
   const { pollCalendar } = await app()
   seed(CONTACTS, [ana])
@@ -141,6 +153,34 @@ test('a pull that read the calendar is recorded as the last good sync', async ()
   await settle()
 
   assert.equal(stored<{ lastOk?: { context: string } }>(HEALTH_KEY)?.lastOk?.context, 'external-pull')
+})
+
+test('a pull recorded as good keeps the error another sync recorded just before', async () => {
+  const { sync } = await app()
+
+  sync.reportSyncHealth('class-sync', new Error('Calendar helper not available'))
+  sync.reportSyncHealth('external-pull')
+  await settle()
+
+  const health = stored<{ lastOk?: { context: string }; lastError?: { context: string } }>(HEALTH_KEY)
+  assert.equal(health?.lastError?.context, 'class-sync')
+  assert.equal(health?.lastOk?.context, 'external-pull')
+})
+
+test('a birthday edited in Cortex and not saved yet is not moved back by the poll', async () => {
+  const { pollCalendar, sync } = await app()
+  const { writeStore } = await import('../src/lib/store.ts')
+  seed(CONTACTS, [ana])
+  const event = await syncedBirthday(ana)
+  // The Social page saves the contact and moves its event at once; the save is still queued.
+  const edited = { ...ana, birthday: '1998-03-20' }
+  writeStore(CONTACTS, [edited])
+  await sync.syncBirthdayToCalendar(edited, 'upsert')
+
+  await pollCalendar()
+
+  assert.equal(calendar.events.get(event)?.startDate, '1998-03-20')
+  await settle()
 })
 
 // ─── How pulled changes are written ────────────────────────────────────────────
