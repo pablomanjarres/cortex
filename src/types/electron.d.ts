@@ -49,6 +49,7 @@ interface CreateEventPayload {
   calendar?: string
   notes?: string
   recurrence?: string
+  skipDates?: string[] // YYYY-MM-DD occurrences of the recurring event to leave out
 }
 
 interface ElectronAPI {
@@ -56,7 +57,7 @@ interface ElectronAPI {
   calendar: {
     getTodayEvents: () => Promise<CalendarEvent[]>
     syncBirthdays: (birthdays: { name: string; birthday: string }[]) => Promise<{ created: number; skipped: number }>
-    createEvent: (payload: CreateEventPayload) => Promise<{ id: string; success: boolean }>
+    createEvent: (payload: CreateEventPayload) => Promise<{ id: string; success: boolean; missedDates?: string[] }>
     updateEvent: (eventId: string, payload: Partial<CreateEventPayload>) => Promise<{ success: boolean }>
     deleteEvent: (eventId: string) => Promise<{ success: boolean }>
     getEventsInRange: (start: string, end: string) => Promise<CalendarEventFull[]>

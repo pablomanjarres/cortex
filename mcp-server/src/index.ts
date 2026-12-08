@@ -619,6 +619,7 @@ interface ClassDef {
   room?: string;
   termStart: string; // "YYYY-MM-DD"
   termEnd: string;   // "YYYY-MM-DD"
+  skipDates?: string[]; // "YYYY-MM-DD" days with no class, e.g. public holidays
 }
 
 const CLASS_TERM_START = "2026-07-15";
@@ -648,11 +649,26 @@ function slugify(s: string): string {
 }
 
 const isHHMM = (s: string) => /^\d{1,2}:\d{2}$/.test(s);
+
+// Days with no class (e.g. public holidays): real YYYY-MM-DD dates, sorted, no repeats.
+// The app's sync leaves out the ones that fall on a meeting day inside the term.
+function parseSkipDates(dates: string[]): string[] {
+  const out = new Set<string>();
+  for (const raw of dates) {
+    const d = raw.trim();
+    const parsed = new Date(`${d}T00:00:00Z`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== d) {
+      throw new Error(`Skip date "${raw}" must be a real YYYY-MM-DD date, e.g. '2027-03-22'.`);
+    }
+    out.add(d);
+  }
+  return [...out].sort();
+}
 const withDayNames = (c: ClassDef) => ({ ...c, dayNames: c.days.map((d) => DAY_NAMES[d]) });
 
 server.tool(
   "get_classes",
-  "List the saved weekly class schedule (course, meeting days/times, room, term). Classes sync to the calendar as purple weekly-recurring events.",
+  "List the saved weekly class schedule (course, meeting days/times, room, term, skip dates). Classes sync to the calendar as purple weekly-recurring events without their skip dates.",
   {},
   async () => run(async () => {
     const classes = ((await readKey("cortex-classes")) || []) as ClassDef[];
@@ -672,13 +688,15 @@ server.tool(
     termStart: z.string().optional().describe(`Term start YYYY-MM-DD (default ${CLASS_TERM_START})`),
     termEnd: z.string().optional().describe(`Term end YYYY-MM-DD; recurrence stops here (default ${CLASS_TERM_END})`),
     courseId: z.string().optional().describe("Optional id linking to a Student-page course; defaults to a slug of courseName"),
+    skipDates: z.array(z.string()).optional().describe("Days with no class, e.g. public holidays, as YYYY-MM-DD. Those meetings are left out of the calendar."),
   },
-  async ({ courseName, days, startTime, endTime, room, termStart, termEnd, courseId }) => run(async () => {
+  async ({ courseName, days, startTime, endTime, room, termStart, termEnd, courseId, skipDates }) => run(async () => {
     if (!courseName.trim()) throw new Error("courseName is required.");
     const parsedDays = parseDays(days);
     if (parsedDays.length === 0) throw new Error("At least one valid day is required, e.g. ['Mon','Wed'].");
     if (!isHHMM(startTime)) throw new Error("startTime must be 24h 'HH:MM', e.g. '10:00'.");
     if (!isHHMM(endTime)) throw new Error("endTime must be 24h 'HH:MM', e.g. '11:30'.");
+    const daysOff = parseSkipDates(skipDates ?? []);
     const cls: ClassDef = {
       id: uid("class"),
       courseId: courseId?.trim() || slugify(courseName),
@@ -689,6 +707,7 @@ server.tool(
       ...(room && room.trim() ? { room: room.trim() } : {}),
       termStart: termStart || CLASS_TERM_START,
       termEnd: termEnd || CLASS_TERM_END,
+      ...(daysOff.length ? { skipDates: daysOff } : {}),
     };
     await mutateKey<ClassDef[]>("cortex-classes", (classes) => {
       classes.push(cls);
@@ -700,7 +719,7 @@ server.tool(
 
 server.tool(
   "update_class",
-  "Edit a saved class by id. Only the fields you pass change. Empty string for room clears it.",
+  "Edit a saved class by id. Only the fields you pass change. Empty string for room clears it; skipDates replaces the whole list, and an empty list clears it.",
   {
     classId: z.string().describe("Class ID (from get_classes)"),
     courseName: z.string().optional(),
@@ -710,8 +729,9 @@ server.tool(
     room: z.string().optional().describe("Room; empty string clears it"),
     termStart: z.string().optional().describe("YYYY-MM-DD"),
     termEnd: z.string().optional().describe("YYYY-MM-DD"),
+    skipDates: z.array(z.string()).optional().describe("Days with no class (YYYY-MM-DD), e.g. public holidays; replaces the list"),
   },
-  async ({ classId, courseName, days, startTime, endTime, room, termStart, termEnd }) => run(async () => {
+  async ({ classId, courseName, days, startTime, endTime, room, termStart, termEnd, skipDates }) => run(async () => {
     let updated: ClassDef | undefined;
     await mutateKey<ClassDef[]>("cortex-classes", (classes) => {
       const idx = classes.findIndex((c) => c.id === classId);
@@ -724,6 +744,7 @@ server.tool(
       if (room !== undefined) { if (room.trim()) c.room = room.trim(); else delete c.room; }
       if (termStart !== undefined) c.termStart = termStart;
       if (termEnd !== undefined) c.termEnd = termEnd;
+      if (skipDates !== undefined) { const p = parseSkipDates(skipDates); if (p.length) c.skipDates = p; else delete c.skipDates; }
       classes[idx] = c;
       updated = c;
       return classes;
