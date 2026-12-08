@@ -686,6 +686,7 @@ export async function detectExternalChanges(current: PullSnapshot): Promise<Exte
       })
     }
 
+    reportSyncHealth('external-pull')
     return changes
   } catch (e) {
     console.error('[Cortex] Calendar pull error:', e)
