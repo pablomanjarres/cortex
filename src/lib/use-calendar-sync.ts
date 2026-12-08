@@ -2,7 +2,7 @@
 // Handles initial reconciliation + periodic polling for external changes
 
 import { useEffect, useRef } from 'react'
-import { readStore, writeStore } from './store'
+import { readStore, updateStoreValue } from './store'
 import {
   reconcileAssignments,
   reconcileBirthdays,
@@ -94,27 +94,33 @@ export function useCalendarSync() {
   }, [])
 }
 
-/** Writes the changes found in the calendar into the Cortex stores. */
-export async function applyExternalChanges(changes: ExternalChange[]): Promise<void> {
-  for (const ch of changes) {
-    if (ch.cortexType === 'assignment' && ch.field === 'deadline' && ch.newValue) {
-      // Skip (don't coerce) on a corrupt read: writing [] back would
-      // clobber the corrupt-but-recoverable stored value.
-      const assignments = await readStore<AssignmentLike[]>('cortex-student-assignments', [])
-      if (Array.isArray(assignments)) {
-        writeStore('cortex-student-assignments', assignments.map((a) =>
-          a.id === ch.cortexId ? { ...a, deadline: ch.newValue } : a
-        ))
-      } else reportSyncHealth('writeback:cortex-student-assignments', 'expected array, skipping external-change writeback')
-    }
-    if (ch.cortexType === 'birthday' && ch.field === 'birthday' && ch.newValue) {
-      const contacts = await readStore<ContactLike[]>('cortex-contacts', [])
-      if (Array.isArray(contacts)) {
-        writeStore('cortex-contacts', contacts.map((c) =>
-          c.id === ch.cortexId ? { ...c, birthday: ch.newValue! } : c
-        ))
-      } else reportSyncHealth('writeback:cortex-contacts', 'expected array, skipping external-change writeback')
-    }
+/**
+ * The items with each pulled value set, where the item still holds the value
+ * the pull compared: anything edited since is left alone. A corrupt
+ * (non-array) value is returned as it is, never replaced with a list.
+ */
+function withPulledValues<T extends { id: string }>(items: T[], changes: ExternalChange[], field: keyof T & ExternalChange['field']): T[] {
+  if (!Array.isArray(items)) return items
+  const pulled = new Map(changes.map((ch) => [ch.cortexId, ch]))
+  return items.map((item) => {
+    const ch = pulled.get(item.id)
+    return ch?.newValue && item[field] === ch.oldValue ? { ...item, [field]: ch.newValue } : item
+  })
+}
+
+/**
+ * Writes the changes found in the calendar into the Cortex stores: one
+ * functional update per store, applied to its latest value, so changes from
+ * other clients and the other pulled changes all survive.
+ */
+export function applyExternalChanges(changes: ExternalChange[]): void {
+  const deadlines = changes.filter((ch) => ch.cortexType === 'assignment' && ch.field === 'deadline')
+  if (deadlines.length > 0) {
+    updateStoreValue<AssignmentLike[]>('cortex-student-assignments', [], (assignments) => withPulledValues(assignments, deadlines, 'deadline'))
+  }
+  const birthdays = changes.filter((ch) => ch.cortexType === 'birthday' && ch.field === 'birthday')
+  if (birthdays.length > 0) {
+    updateStoreValue<ContactLike[]>('cortex-contacts', [], (contacts) => withPulledValues(contacts, birthdays, 'birthday'))
   }
 }
 
@@ -144,7 +150,7 @@ export async function pollCalendar(): Promise<void> {
 
     const changes = await detectExternalChanges({ assignments: polledAssignments, contacts })
     if (changes.length === 0) return
-    await applyExternalChanges(changes)
+    applyExternalChanges(changes)
     console.log(`[Cortex] Calendar sync: ${changes.length} external changes applied`)
   } catch (e) {
     console.error('[Cortex] Calendar poll error:', e)
