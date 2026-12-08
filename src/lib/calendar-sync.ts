@@ -132,8 +132,8 @@ export function deadlineTitle(courseName: string, assignmentName: string): strin
   return `${courseCode(courseName)} · ${assignmentName}`
 }
 
-/** Pulls the entity id Cortex stamps into a deadline or birthday event's notes. */
-function markerId(kind: 'assignment' | 'birthday', notes: string | undefined): string | null {
+/** Pulls the entity id Cortex stamps into a deadline, birthday or class event's notes. */
+function markerId(kind: 'assignment' | 'birthday' | 'class', notes: string | undefined): string | null {
   const m = new RegExp(`cortex:${kind}:(\\S+)`).exec(notes || '')
   return m ? m[1] : null
 }
@@ -450,6 +450,26 @@ export async function syncBirthdayToCalendar(
   }
 }
 
+/**
+ * The series Cortex already made for this class, found by the marker in their
+ * notes anywhere in the term. Throws when the read fails, so a calendar that
+ * can't be read never gets a second series.
+ */
+async function findClassSeries(
+  api: Awaited<ReturnType<typeof calendarAPI>>,
+  cls: ClassLike
+): Promise<string[]> {
+  const dayAfterTerm = addDays(new Date(`${cls.termEnd}T00:00:00`), 1)
+  const events = await api.getEventsInRange(cls.termStart, localDate(dayAfterTerm))
+  if (!Array.isArray(events)) throw new Error('Class series lookup returned no event list')
+  // A range returns one entry per meeting — dedupe by series id.
+  const ids = new Set<string>()
+  for (const evt of events as CalendarEventResult[]) {
+    if (evt.calendar === CLASSES_CALENDAR && markerId('class', evt.notes) === cls.id) ids.add(evt.id)
+  }
+  return [...ids]
+}
+
 export async function syncClassToCalendar(
   cls: ClassLike,
   action: 'upsert' | 'delete'
@@ -509,27 +529,30 @@ export async function syncClassToCalendar(
       ...(skipDates.length ? { skipDates } : {}),
     }
 
-    // Recurrence/day/time changes can't be reliably patched in place, so replace
-    // the event: delete the stale one, then create fresh.
-    if (existing) await api.delete(existing.calendarEventId)
+    // Recurrence/day/time changes can't be reliably patched in place, so the
+    // series is replaced. Every series carrying this class's marker goes first,
+    // so one whose mapping was lost is replaced rather than duplicated.
+    const found = await findClassSeries(api, cls)
+    for (const id of new Set([...found, ...(existing ? [existing.calendarEventId] : [])])) {
+      const removed = await api.delete(id)
+      // The mapped series may already be gone; one the read just found must go.
+      if (!removed?.success && found.includes(id)) throw new Error(`Could not remove an old series of ${cls.courseName.trim()}`)
+    }
     const result = await api.create(payload)
     // The series is saved even when a meeting couldn't be removed; record which
     // ones still show rather than replacing the series again on every poll.
     if (result.missedDates?.length) {
       reportSyncHealth('class-skip', `${cls.courseName.trim()} still meets on ${result.missedDates.join(', ')}`)
     }
-    if (result.success && result.id) {
-      saveMapping({
-        cortexId: cls.id,
-        cortexType: 'class',
-        calendarEventId: result.id,
-        lastSyncedHash: hash,
-        calendarLastModified: new Date().toISOString(),
-      })
-    } else if (existing) {
-      // Old event is gone but recreate failed — drop the dangling mapping.
-      dropMapping(cls.id)
-    }
+    // A failed create keeps the mapping as it was; the next sync looks again.
+    if (!result.success || !result.id) throw new Error(`Could not create the series of ${cls.courseName.trim()}`)
+    saveMapping({
+      cortexId: cls.id,
+      cortexType: 'class',
+      calendarEventId: result.id,
+      lastSyncedHash: hash,
+      calendarLastModified: new Date().toISOString(),
+    })
   } catch (e) {
     console.error('[Cortex] Calendar sync error (class):', e)
     reportSyncHealth('class-sync', e)
