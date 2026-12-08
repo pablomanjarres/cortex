@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { localDate } from '../src/lib/date-utils.ts'
 import { backend, calendar, editInCalendar, HEALTH_KEY, mappingFor, settle, useCalendarSyncHarness, writeFromOtherClient } from './calendar-sync-harness.mts'
 
 // East of UTC an all-day event starts on the previous UTC day, so a pull that
@@ -35,7 +36,7 @@ function stored<T>(key: string): T {
 function dayFromToday(days: number): string {
   const d = new Date()
   d.setDate(d.getDate() + days)
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  return localDate(d)
 }
 
 /** Syncs a contact's birthday to the calendar and returns its event. */
