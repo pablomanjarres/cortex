@@ -441,7 +441,9 @@ function runCalHelper(args: string[], stdin?: string): Promise<string> {
     const bin = ensureBinary()
     if (!bin) { reject(new Error('Calendar helper not available')); return }
 
-    const child = execFile(bin, args, { timeout: 10000 }, (error, stdout, stderr) => {
+    // A year of events across every calendar runs well past execFile's 1 MB
+    // default, which failed the external-change pull on every poll.
+    const child = execFile(bin, args, { timeout: 10000, maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => {
       if (error) {
         console.error(`[Cortex] Calendar helper error (${args[0]}):`, error.message, stderr)
         reject(error)
