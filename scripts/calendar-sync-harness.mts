@@ -86,7 +86,8 @@ export async function settle(): Promise<void> {
 // ─── Fake calendar (EventKit stand-in with yearly recurrence) ──────────────────
 
 // missedDates: what the next creates report as not removed, like a helper that found no occurrence.
-export const calendar = { events: new Map<string, FakeEvent>(), created: 0, updated: 0, deleted: 0, failReads: false, missedDates: [] as string[] }
+// noAccess: EventKit without permission, where reads come back empty and every write fails.
+export const calendar = { events: new Map<string, FakeEvent>(), created: 0, updated: 0, deleted: 0, failReads: false, noAccess: false, missedDates: [] as string[] }
 let eventCounter = 0
 
 export function nextEventId(prefix: string): string {
@@ -117,6 +118,7 @@ function occurrencesInRange(start: string, end: string) {
 
 const calendarApi = {
   createEvent: async (payload: { title: string; startDate: string; endDate?: string; calendar?: string; isAllDay: boolean; notes?: string; recurrence?: string; skipDates?: string[] }) => {
+    if (calendar.noAccess) return { success: false, id: '' }
     const id = nextEventId('created')
     calendar.events.set(id, {
       id,
@@ -134,7 +136,7 @@ const calendarApi = {
     return { success: true, id, ...(calendar.missedDates.length ? { missedDates: calendar.missedDates } : {}) }
   },
   updateEvent: async (id: string, payload: { title?: string; startDate?: string; notes?: string }) => {
-    const e = calendar.events.get(id)
+    const e = calendar.noAccess ? undefined : calendar.events.get(id)
     if (!e) return { success: false }
     if (payload.title !== undefined) e.title = payload.title
     if (payload.startDate !== undefined) e.startDate = payload.startDate
@@ -143,15 +145,16 @@ const calendarApi = {
     return { success: true }
   },
   deleteEvent: async (id: string) => {
+    if (calendar.noAccess) return { success: false }
     const existed = calendar.events.delete(id)
     if (existed) calendar.deleted++
     return { success: existed }
   },
   getEventsInRange: async (start: string, end: string) => {
     if (calendar.failReads) throw new Error('Calendar helper not available')
-    return occurrencesInRange(start, end)
+    return calendar.noAccess ? [] : occurrencesInRange(start, end)
   },
-  getEvent: async (id: string) => calendar.events.get(id) ?? null,
+  getEvent: async (id: string) => (calendar.noAccess ? null : calendar.events.get(id) ?? null),
 }
 
 // ─── Harness ───────────────────────────────────────────────────────────────────
@@ -191,6 +194,6 @@ export function useCalendarSyncHarness(): void {
     backend.values.clear()
     backend.revs.clear()
     calendar.events.clear()
-    Object.assign(calendar, { created: 0, updated: 0, deleted: 0, failReads: false, missedDates: [] })
+    Object.assign(calendar, { created: 0, updated: 0, deleted: 0, failReads: false, noAccess: false, missedDates: [] })
   })
 }
