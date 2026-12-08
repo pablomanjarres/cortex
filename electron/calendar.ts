@@ -63,6 +63,16 @@ if #available(macOS 14.0, *) {
 }
 sem.wait()
 
+// Without full access EventKit reads come back empty and writes fail, which
+// looks like an empty calendar. Fail instead, so callers can tell them apart.
+let status = EKEventStore.authorizationStatus(for: .event)
+let hasAccess: Bool
+if #available(macOS 14.0, *) { hasAccess = status == .fullAccess } else { hasAccess = status == .authorized }
+if !hasAccess {
+    FileHandle.standardError.write("Calendar access not granted\\n".data(using: .utf8)!)
+    exit(2)
+}
+
 let isoFmt = ISO8601DateFormatter()
 isoFmt.formatOptions = [.withInternetDateTime]
 
