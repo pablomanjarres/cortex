@@ -86,7 +86,7 @@ export async function settle(): Promise<void> {
 // ─── Fake calendar (EventKit stand-in with yearly recurrence) ──────────────────
 
 // missedDates: what the next creates report as not removed, like a helper that found no occurrence.
-// noAccess: EventKit without permission, where reads come back empty and every write fails.
+// noAccess: the helper without calendar permission, where every read and write fails.
 export const calendar = { events: new Map<string, FakeEvent>(), created: 0, updated: 0, deleted: 0, failReads: false, noAccess: false, missedDates: [] as string[] }
 let eventCounter = 0
 
@@ -152,7 +152,8 @@ const calendarApi = {
   },
   getEventsInRange: async (start: string, end: string) => {
     if (calendar.failReads) throw new Error('Calendar helper not available')
-    return calendar.noAccess ? [] : occurrencesInRange(start, end)
+    if (calendar.noAccess) throw new Error('Calendar access not granted')
+    return occurrencesInRange(start, end)
   },
   getEvent: async (id: string) => (calendar.noAccess ? null : calendar.events.get(id) ?? null),
 }
