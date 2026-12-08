@@ -180,3 +180,31 @@ test('a calendar that cannot be read leaves the class series alone', async () =>
   const health = backend.values.get(HEALTH_KEY) as { lastError?: { context: string } } | undefined
   assert.equal(health?.lastError?.context, 'class-sync')
 })
+
+test('a class deleted without calendar access stays mapped, and its series goes once access is back', async () => {
+  const sync = await freshSync()
+  const old = seedSyncedClass(metodos)
+
+  calendar.noAccess = true
+  await sync.syncClassToCalendar(metodos, 'delete')
+  await settle()
+  assert.equal(mappingFor('cls-mc')?.calendarEventId, old)
+
+  calendar.noAccess = false
+  await sync.reconcileClasses([{ ...metodos, id: 'cls-other' }])
+  await settle()
+
+  assert.equal(calendar.events.has(old), false)
+  assert.equal(mappingFor('cls-mc'), undefined)
+})
+
+test('a deleted class whose series is already gone loses its mapping', async () => {
+  const sync = await freshSync()
+  const old = seedSyncedClass(metodos)
+  calendar.events.delete(old)
+
+  await sync.syncClassToCalendar(metodos, 'delete')
+  await settle()
+
+  assert.equal(mappingFor('cls-mc'), undefined)
+})
