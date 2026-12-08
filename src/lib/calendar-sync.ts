@@ -619,7 +619,7 @@ function birthdayFromCalendar(stored: string, day: string): string | null {
  * Finds the deadlines and birthdays moved in the calendar since Cortex last
  * synced them. Each change carries the stored value it was compared with.
  */
-export async function detectExternalChanges(current: PullSnapshot): Promise<ExternalChange[]> {
+export async function detectExternalChanges(snapshot: PullSnapshot): Promise<ExternalChange[]> {
   if (_syncLock) return []
   _syncLock = true
   try {
@@ -639,8 +639,8 @@ export async function detectExternalChanges(current: PullSnapshot): Promise<Exte
       calEventMap.set(evt.id, evt)
     }
 
-    const deadlines = new Map(current.assignments.map((a) => [a.id, a.deadline]))
-    const birthdays = new Map(current.contacts.map((c) => [c.id, c.birthday]))
+    const deadlines = new Map(snapshot.assignments.map((a) => [a.id, a.deadline]))
+    const birthdays = new Map(snapshot.contacts.map((c) => [c.id, c.birthday]))
     const changed = new Map<string, CalendarMapping>()
 
     for (const mapping of state.mappings) {
