@@ -152,7 +152,9 @@ export async function pollCalendar(): Promise<void> {
       await reconcileBirthdays(contacts)
     }
 
-    const changes = await detectExternalChanges({ assignments: polledAssignments, contacts })
+    // Events missing from the read window come back as 'deleted'; the poll
+    // leaves those alone, so only moved dates count as pulled.
+    const changes = (await detectExternalChanges({ assignments: polledAssignments, contacts })).filter((ch) => ch.field !== 'deleted')
     if (changes.length === 0) return
     applyExternalChanges(changes)
     console.log(`[Cortex] Calendar sync: ${changes.length} external changes applied`)
