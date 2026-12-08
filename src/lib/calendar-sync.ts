@@ -212,28 +212,41 @@ async function getState(): Promise<CalendarSyncState> {
   return normalizeState(await readStoreLatest<CalendarSyncState>(STORE_KEY, DEFAULT_STATE))
 }
 
+// Contacts, assignments and classes number their ids independently (an
+// assignment and a contact can both be "p4"), so a mapping is identified by
+// its type and id together, never by the id alone.
+type CortexType = CalendarMapping['cortexType']
+
+function mappingKey(m: Pick<CalendarMapping, 'cortexType' | 'cortexId'>): string {
+  return `${m.cortexType}:${m.cortexId}`
+}
+
+function isMapping(m: CalendarMapping, cortexType: CortexType, cortexId: string): boolean {
+  return m.cortexType === cortexType && m.cortexId === cortexId
+}
+
 function saveMapping(mapping: CalendarMapping): void {
   updateStoreValue(STORE_KEY, DEFAULT_STATE, (prev) => upsertMapping(normalizeState(prev), mapping))
 }
 
-function dropMapping(cortexId: string): void {
-  updateStoreValue(STORE_KEY, DEFAULT_STATE, (prev) => removeMapping(normalizeState(prev), cortexId))
+function dropMapping(cortexType: CortexType, cortexId: string): void {
+  updateStoreValue(STORE_KEY, DEFAULT_STATE, (prev) => removeMapping(normalizeState(prev), cortexType, cortexId))
 }
 
-function findMapping(state: CalendarSyncState, cortexId: string): CalendarMapping | undefined {
-  return state.mappings.find((m) => m.cortexId === cortexId)
+function findMapping(state: CalendarSyncState, cortexType: CortexType, cortexId: string): CalendarMapping | undefined {
+  return state.mappings.find((m) => isMapping(m, cortexType, cortexId))
 }
 
 function upsertMapping(state: CalendarSyncState, mapping: CalendarMapping): CalendarSyncState {
-  const idx = state.mappings.findIndex((m) => m.cortexId === mapping.cortexId)
+  const idx = state.mappings.findIndex((m) => isMapping(m, mapping.cortexType, mapping.cortexId))
   const mappings = [...state.mappings]
   if (idx >= 0) mappings[idx] = mapping
   else mappings.push(mapping)
   return { ...state, mappings }
 }
 
-function removeMapping(state: CalendarSyncState, cortexId: string): CalendarSyncState {
-  return { ...state, mappings: state.mappings.filter((m) => m.cortexId !== cortexId) }
+function removeMapping(state: CalendarSyncState, cortexType: CortexType, cortexId: string): CalendarSyncState {
+  return { ...state, mappings: state.mappings.filter((m) => !isMapping(m, cortexType, cortexId)) }
 }
 
 // ─── Calendar API abstraction (works via Electron IPC or HTTP) ────────────────
@@ -286,10 +299,10 @@ export async function syncAssignmentToCalendar(
     const state = await getState()
 
     if (action === 'delete') {
-      const mapping = findMapping(state, assignment.id)
+      const mapping = findMapping(state, 'assignment', assignment.id)
       if (mapping) {
         await api.delete(mapping.calendarEventId)
-        dropMapping(assignment.id)
+        dropMapping('assignment', assignment.id)
       }
       return
     }
@@ -297,17 +310,17 @@ export async function syncAssignmentToCalendar(
     // Skip assignments without deadlines
     if (!assignment.deadline) {
       // If there was a mapping and deadline was removed, delete the event
-      const existing = findMapping(state, assignment.id)
+      const existing = findMapping(state, 'assignment', assignment.id)
       if (existing) {
         await api.delete(existing.calendarEventId)
-        dropMapping(assignment.id)
+        dropMapping('assignment', assignment.id)
       }
       return
     }
 
     const title = deadlineTitle(courseName, assignment.name)
     const hash = syncHash({ title, deadline: assignment.deadline })
-    const existing = findMapping(state, assignment.id)
+    const existing = findMapping(state, 'assignment', assignment.id)
 
     // Nothing changed
     if (existing && existing.lastSyncedHash === hash) return
@@ -384,26 +397,26 @@ export async function syncBirthdayToCalendar(
     const state = await getState()
 
     if (action === 'delete') {
-      const mapping = findMapping(state, contact.id)
+      const mapping = findMapping(state, 'birthday', contact.id)
       if (mapping) {
         await api.delete(mapping.calendarEventId)
-        dropMapping(contact.id)
+        dropMapping('birthday', contact.id)
       }
       return
     }
 
     if (!contact.birthday) {
-      const existing = findMapping(state, contact.id)
+      const existing = findMapping(state, 'birthday', contact.id)
       if (existing) {
         await api.delete(existing.calendarEventId)
-        dropMapping(contact.id)
+        dropMapping('birthday', contact.id)
       }
       return
     }
 
     const title = `Birthday: ${contact.name}`
     const hash = syncHash({ title, birthday: contact.birthday })
-    const existing = findMapping(state, contact.id)
+    const existing = findMapping(state, 'birthday', contact.id)
 
     if (existing && existing.lastSyncedHash === hash) return
 
@@ -488,7 +501,7 @@ async function removeClassSeries(
     const today = new Date()
     await api.getEventsInRange(localDate(today), localDate(addDays(today, 1)))
   }
-  dropMapping(classId)
+  dropMapping('class', classId)
 }
 
 export async function syncClassToCalendar(
@@ -502,7 +515,7 @@ export async function syncClassToCalendar(
     const state = await getState()
 
     if (action === 'delete') {
-      const mapping = findMapping(state, cls.id)
+      const mapping = findMapping(state, 'class', cls.id)
       if (mapping) await removeClassSeries(api, cls.id, mapping.calendarEventId)
       return
     }
@@ -510,7 +523,7 @@ export async function syncClassToCalendar(
     // A class needs at least one weekday, a start time, and a term to recur over.
     const validDays = (cls.days || []).filter((d) => d >= 0 && d <= 6)
     if (validDays.length === 0 || !cls.startTime || !cls.termStart || !cls.termEnd || !cls.courseName.trim()) {
-      const existing = findMapping(state, cls.id)
+      const existing = findMapping(state, 'class', cls.id)
       if (existing) await removeClassSeries(api, cls.id, existing.calendarEventId)
       return
     }
@@ -528,7 +541,7 @@ export async function syncClassToCalendar(
     // Only classes that skip a meeting hash it, so series synced before skip
     // dates existed keep their hash and aren't replaced.
     const hash = syncHash({ title, startISO, endISO, recurrence, notes, ...(skipDates.length ? { skipDates: skipDates.join(',') } : {}) })
-    const existing = findMapping(state, cls.id)
+    const existing = findMapping(state, 'class', cls.id)
     if (existing && existing.lastSyncedHash === hash) return
 
     const payload: CalendarEventPayload = {
@@ -633,7 +646,7 @@ export async function detectExternalChanges(): Promise<ExternalChange[]> {
               field: 'deadline',
               newValue: calDate,
             })
-            changed.set(mapping.cortexId, { ...mapping, lastSyncedHash: newHash, calendarLastModified: calEvent.lastModified })
+            changed.set(mappingKey(mapping), { ...mapping, lastSyncedHash: newHash, calendarLastModified: calEvent.lastModified })
           }
         } else if (mapping.cortexType === 'birthday') {
           const calDate2 = calEvent.startDate.slice(0, 10)
@@ -646,7 +659,7 @@ export async function detectExternalChanges(): Promise<ExternalChange[]> {
               field: 'birthday',
               newValue: calDate2,
             })
-            changed.set(mapping.cortexId, { ...mapping, lastSyncedHash: newHash, calendarLastModified: calEvent.lastModified })
+            changed.set(mappingKey(mapping), { ...mapping, lastSyncedHash: newHash, calendarLastModified: calEvent.lastModified })
           }
         }
       }
@@ -656,7 +669,7 @@ export async function detectExternalChanges(): Promise<ExternalChange[]> {
       const lastPolled = new Date().toISOString()
       updateStoreValue(STORE_KEY, DEFAULT_STATE, (prev) => {
         const current = normalizeState(prev)
-        const mappings = current.mappings.map((m) => changed.get(m.cortexId) ?? m)
+        const mappings = current.mappings.map((m) => changed.get(mappingKey(m)) ?? m)
         return { ...current, mappings, lastPolled }
       })
     }
