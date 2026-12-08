@@ -61,7 +61,8 @@ export function reportSyncHealth(context: string, error?: unknown): void {
   }).catch(() => { /* health reporting must never throw */ })
 }
 
-interface AssignmentLike {
+// The shapes sync needs from each store; use-calendar-sync reads the stores with these.
+export interface AssignmentLike {
   id: string
   name: string
   courseId: string
@@ -70,19 +71,19 @@ interface AssignmentLike {
   notes?: string
 }
 
-interface ContactLike {
+export interface ContactLike {
   id: string
   name: string
   birthday: string
 }
 
-interface CourseLike {
+export interface CourseLike {
   id: string
   name: string
 }
 
 // A recurring weekly class meeting (e.g. "Cálculo 3, Mon/Wed 10:00–11:30, all term").
-interface ClassLike {
+export interface ClassLike {
   id: string
   courseName: string
   days: number[]    // weekday indexes, 0 = Monday … 6 = Sunday

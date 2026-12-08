@@ -9,6 +9,10 @@ import {
   reconcileClasses,
   detectExternalChanges,
   reportSyncHealth,
+  type AssignmentLike,
+  type ClassLike,
+  type ContactLike,
+  type CourseLike,
 } from './calendar-sync'
 
 // A corrupted key (e.g. a JSON string where an array lives) must degrade to
@@ -20,42 +24,10 @@ function asArray<T>(v: unknown, context?: string): T[] {
   return []
 }
 
-interface AssignmentData {
-  id: string
-  name: string
-  courseId: string
-  deadline?: string
-  done: boolean
-  notes?: string
-}
-
-interface ContactData {
-  id: string
-  name: string
-  birthday: string
-}
-
-interface CourseData {
-  id: string
-  name: string
-}
-
-interface ClassData {
-  id: string
-  courseName: string
-  days: number[]
-  startTime: string
-  endTime: string
-  room?: string
-  termStart: string
-  termEnd: string
-  skipDates?: string[]
-}
-
 // Legacy fallback for event titles — only used if the courses store is empty.
 // The live list comes from cortex-student-courses (seeded at launch), so new
 // semesters' courses get proper names without touching this file.
-const FALLBACK_COURSES: CourseData[] = [
+const FALLBACK_COURSES: CourseLike[] = [
   { id: 'formales', name: 'Formal Languages' },
   { id: 'physics', name: 'Physics II' },
   { id: 'algorithms', name: 'Algorithms' },
@@ -64,8 +36,8 @@ const FALLBACK_COURSES: CourseData[] = [
   { id: 'imagination', name: 'Creativity' },
 ]
 
-async function loadCourses(): Promise<CourseData[]> {
-  const stored = asArray<CourseData>(await readStore<CourseData[]>('cortex-student-courses', []), 'corrupt:cortex-student-courses')
+async function loadCourses(): Promise<CourseLike[]> {
+  const stored = asArray<CourseLike>(await readStore<CourseLike[]>('cortex-student-courses', []), 'corrupt:cortex-student-courses')
   return stored.length > 0 ? stored : FALLBACK_COURSES
 }
 
@@ -81,10 +53,10 @@ export function useCalendarSync() {
         // Load data from store
         const keys = ['cortex-student-assignments', 'cortex-contacts', 'cortex-classes'] as const
         const [assignments, contacts, classes] = (await Promise.all([
-          readStore<AssignmentData[]>(keys[0], []),
-          readStore<ContactData[]>(keys[1], []),
-          readStore<ClassData[]>(keys[2], []),
-        ])).map((v, i) => asArray(v, `corrupt:${keys[i]}`)) as [AssignmentData[], ContactData[], ClassData[]]
+          readStore<AssignmentLike[]>(keys[0], []),
+          readStore<ContactLike[]>(keys[1], []),
+          readStore<ClassLike[]>(keys[2], []),
+        ])).map((v, i) => asArray(v, `corrupt:${keys[i]}`)) as [AssignmentLike[], ContactLike[], ClassLike[]]
 
         // Reconcile assignments with deadlines
         if (assignments.length > 0) {
@@ -119,14 +91,14 @@ export function useCalendarSync() {
       try {
         // Reconcile the class schedule so classes added/removed via MCP (which
         // writes cortex-classes directly) reach the calendar without an app restart.
-        const classes = asArray<ClassData>(await readStore<ClassData[]>('cortex-classes', []), 'corrupt:cortex-classes')
+        const classes = asArray<ClassLike>(await readStore<ClassLike[]>('cortex-classes', []), 'corrupt:cortex-classes')
         await reconcileClasses(classes)
 
         // Same for assignments: MCP-written deadlines (write_data on
         // cortex-student-assignments) must reach the calendar without waiting
         // for a relaunch. reconcileAssignments hash-compares against the sync
         // state, so unchanged items are no-ops.
-        const polledAssignments = asArray<AssignmentData>(await readStore<AssignmentData[]>('cortex-student-assignments', []), 'corrupt:cortex-student-assignments')
+        const polledAssignments = asArray<AssignmentLike>(await readStore<AssignmentLike[]>('cortex-student-assignments', []), 'corrupt:cortex-student-assignments')
         if (polledAssignments.length > 0) {
           await reconcileAssignments(polledAssignments, await loadCourses())
         }
@@ -139,7 +111,7 @@ export function useCalendarSync() {
           if (ch.cortexType === 'assignment' && ch.field === 'deadline' && ch.newValue) {
             // Skip (don't coerce) on a corrupt read: writing [] back would
             // clobber the corrupt-but-recoverable stored value.
-            const assignments = await readStore<AssignmentData[]>('cortex-student-assignments', [])
+            const assignments = await readStore<AssignmentLike[]>('cortex-student-assignments', [])
             if (Array.isArray(assignments)) {
               writeStore('cortex-student-assignments', assignments.map((a) =>
                 a.id === ch.cortexId ? { ...a, deadline: ch.newValue } : a
@@ -147,7 +119,7 @@ export function useCalendarSync() {
             } else reportSyncHealth('writeback:cortex-student-assignments', 'expected array, skipping external-change writeback')
           }
           if (ch.cortexType === 'birthday' && ch.field === 'birthday' && ch.newValue) {
-            const contacts = await readStore<ContactData[]>('cortex-contacts', [])
+            const contacts = await readStore<ContactLike[]>('cortex-contacts', [])
             if (Array.isArray(contacts)) {
               writeStore('cortex-contacts', contacts.map((c) =>
                 c.id === ch.cortexId ? { ...c, birthday: ch.newValue! } : c
