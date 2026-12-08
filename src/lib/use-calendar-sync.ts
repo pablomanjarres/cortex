@@ -135,7 +135,13 @@ export async function pollCalendar(): Promise<void> {
       await reconcileAssignments(polledAssignments, await loadCourses())
     }
 
+    // Birthdays too (the MCP server writes cortex-contacts directly), before
+    // the pull: a birthday not sent yet would read as moved in the calendar.
     const contacts = asArray<ContactLike>(await readStore<ContactLike[]>('cortex-contacts', []), 'corrupt:cortex-contacts')
+    if (contacts.length > 0) {
+      await reconcileBirthdays(contacts)
+    }
+
     const changes = await detectExternalChanges({ assignments: polledAssignments, contacts })
     if (changes.length === 0) return
     await applyExternalChanges(changes)
