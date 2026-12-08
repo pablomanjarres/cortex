@@ -470,6 +470,25 @@ async function findClassSeries(
   return [...ids]
 }
 
+/**
+ * Removes a class's mapped series and drops the mapping once it is gone. A
+ * failed delete means the series is already gone only when the calendar can
+ * still be read; otherwise the read throws and the mapping stays, so a later
+ * sync removes the series.
+ */
+async function removeClassSeries(
+  api: Awaited<ReturnType<typeof calendarAPI>>,
+  classId: string,
+  eventId: string
+): Promise<void> {
+  const removed = await api.delete(eventId)
+  if (!removed?.success) {
+    const today = new Date()
+    await api.getEventsInRange(localDate(today), localDate(addDays(today, 1)))
+  }
+  dropMapping(classId)
+}
+
 export async function syncClassToCalendar(
   cls: ClassLike,
   action: 'upsert' | 'delete'
@@ -482,10 +501,7 @@ export async function syncClassToCalendar(
 
     if (action === 'delete') {
       const mapping = findMapping(state, cls.id)
-      if (mapping) {
-        await api.delete(mapping.calendarEventId)
-        dropMapping(cls.id)
-      }
+      if (mapping) await removeClassSeries(api, cls.id, mapping.calendarEventId)
       return
     }
 
@@ -493,10 +509,7 @@ export async function syncClassToCalendar(
     const validDays = (cls.days || []).filter((d) => d >= 0 && d <= 6)
     if (validDays.length === 0 || !cls.startTime || !cls.termStart || !cls.termEnd || !cls.courseName.trim()) {
       const existing = findMapping(state, cls.id)
-      if (existing) {
-        await api.delete(existing.calendarEventId)
-        dropMapping(cls.id)
-      }
+      if (existing) await removeClassSeries(api, cls.id, existing.calendarEventId)
       return
     }
 
