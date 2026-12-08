@@ -134,3 +134,49 @@ test('meetings the calendar could not remove are recorded in the sync health', a
   assert.match(health?.lastError?.error ?? '', /2027-03-25/)
   assert.ok(mappingFor('cls-mc'), 'the series itself was saved, so it stays mapped')
 })
+
+test('a class whose mapping was lost replaces its old series instead of adding a second', async () => {
+  const sync = await freshSync()
+  const orphan = seedSyncedClass(metodos)
+  writeFromOtherClient(SYNC_KEY, () => ({ lastPolled: '', mappings: [] }))
+
+  await sync.syncClassToCalendar({ ...metodos, skipDates: HOLIDAYS }, 'upsert')
+  await settle()
+
+  assert.equal(calendar.events.has(orphan), false)
+  assert.deepEqual(classEvents().map((e) => e.skipDates), [MEETINGS_OFF])
+  assert.equal(mappingFor('cls-mc')?.calendarEventId, classEvents()[0].id)
+})
+
+test('without calendar access a class stays mapped, and has one series once access is back', async () => {
+  const sync = await freshSync()
+  const old = seedSyncedClass(metodos)
+  const withHolidays = { ...metodos, skipDates: HOLIDAYS }
+
+  calendar.noAccess = true
+  await sync.syncClassToCalendar(withHolidays, 'upsert')
+  await settle()
+  assert.equal(mappingFor('cls-mc')?.calendarEventId, old)
+
+  calendar.noAccess = false
+  await sync.syncClassToCalendar(withHolidays, 'upsert')
+  await settle()
+
+  assert.equal(calendar.events.has(old), false)
+  assert.deepEqual(classEvents().map((e) => e.skipDates), [MEETINGS_OFF])
+})
+
+test('a calendar that cannot be read leaves the class series alone', async () => {
+  const sync = await freshSync()
+  const old = seedSyncedClass(metodos)
+  calendar.failReads = true
+
+  await sync.syncClassToCalendar({ ...metodos, skipDates: HOLIDAYS }, 'upsert')
+  await settle()
+
+  assert.equal(calendar.created, 0)
+  assert.equal(calendar.deleted, 0)
+  assert.equal(mappingFor('cls-mc')?.calendarEventId, old)
+  const health = backend.values.get(HEALTH_KEY) as { lastError?: { context: string } } | undefined
+  assert.equal(health?.lastError?.context, 'class-sync')
+})
