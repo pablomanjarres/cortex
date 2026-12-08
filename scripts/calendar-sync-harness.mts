@@ -94,6 +94,17 @@ export function nextEventId(prefix: string): string {
   return `${prefix}-${++eventCounter}`
 }
 
+/**
+ * An edit made in Calendar.app a minute from now, after any sync. EventKit
+ * stamps the save to the second.
+ */
+export function editInCalendar(id: string, fields: Partial<FakeEvent>): void {
+  const event = calendar.events.get(id)
+  if (!event) throw new Error(`No calendar event ${id}`)
+  const savedAt = new Date(Date.now() + 60_000).toISOString().replace(/\.\d{3}Z$/, 'Z')
+  Object.assign(event, fields, { lastModified: savedAt })
+}
+
 /** Local midnight as an ISO instant, the way the EventKit helper reports all-day starts. */
 function localMidnightIso(ymd: string): string {
   const [y, m, d] = ymd.split('-').map(Number)
