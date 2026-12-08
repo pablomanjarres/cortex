@@ -70,7 +70,11 @@ test('a birthday edited in Calendar leaves the assignment mapping with the same 
     ],
   })
 
-  const changes = await sync.detectExternalChanges()
+  // Stored as the 10th, while the calendar event now shows the 15th.
+  const changes = await sync.detectExternalChanges({
+    contacts: [{ ...contact, birthday: '2027-03-10' }],
+    assignments: [{ id: 'p4', name: 'Quiz 4', courseId: 'c-eda', deadline: inAMonth, done: false }],
+  })
   await settle()
 
   assert.deepEqual(changes.map((c) => `${c.cortexType}:${c.field}`), ['birthday:birthday'])

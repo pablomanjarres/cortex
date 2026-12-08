@@ -2,7 +2,7 @@
 // Manages mappings between Cortex entities (assignments, birthdays) and Calendar.app events
 // Calendar.app syncs upstream to Google Calendar automatically
 
-import { readStore, readStoreLatest, updateStoreValue, writeStore } from './store'
+import { readStoreLatest, updateStoreValue } from './store'
 import { localDate } from './date-utils'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -56,9 +56,10 @@ export function reportSyncHealth(context: string, error?: unknown): void {
     at: new Date().toISOString(),
     ...(error !== undefined ? { error: error instanceof Error ? `${error.name}: ${error.message}` : String(error) } : {}),
   }
-  readStore<Record<string, unknown>>(HEALTH_KEY, {}).then((prev) => {
-    writeStore(HEALTH_KEY, { ...prev, [error !== undefined ? 'lastError' : 'lastOk']: entry })
-  }).catch(() => { /* health reporting must never throw */ })
+  // A functional update, so a record made just before is kept, not overwritten.
+  try {
+    updateStoreValue<Record<string, unknown>>(HEALTH_KEY, {}, (prev) => ({ ...prev, [error !== undefined ? 'lastError' : 'lastOk']: entry }))
+  } catch { /* health reporting must never throw */ }
 }
 
 // The shapes sync needs from each store; use-calendar-sync reads the stores with these.
@@ -599,7 +600,34 @@ export interface ExternalChange {
   newValue?: string
 }
 
-export async function detectExternalChanges(): Promise<ExternalChange[]> {
+/** The Cortex values a pull compares the calendar with. */
+export interface PullSnapshot {
+  assignments: AssignmentLike[]
+  contacts: ContactLike[]
+}
+
+/**
+ * The birthday a calendar day says, or null when it says the stored one. A
+ * birthday event shows this year's occurrence, so only its month and day can
+ * move the birthday: the birth year always stays.
+ */
+function birthdayFromCalendar(stored: string, day: string): string | null {
+  const monthDay = day.slice(5)
+  if (stored.slice(5, 10) === monthDay) return null
+  // In a year without 29 February, its birthday shows on the 28th or on 1 March.
+  if (stored.slice(5, 10) === '02-29' && !isLeapYear(Number(day.slice(0, 4))) && (monthDay === '02-28' || monthDay === '03-01')) return null
+  return `${stored.slice(0, 4)}-${monthDay}`
+}
+
+function isLeapYear(year: number): boolean {
+  return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0
+}
+
+/**
+ * Finds the deadlines and birthdays moved in the calendar since Cortex last
+ * synced them. Each change carries the stored value it was compared with.
+ */
+export async function detectExternalChanges(snapshot: PullSnapshot): Promise<ExternalChange[]> {
   if (_syncLock) return []
   _syncLock = true
   try {
@@ -619,6 +647,8 @@ export async function detectExternalChanges(): Promise<ExternalChange[]> {
       calEventMap.set(evt.id, evt)
     }
 
+    const deadlines = new Map(snapshot.assignments.map((a) => [a.id, a.deadline]))
+    const birthdays = new Map(snapshot.contacts.map((c) => [c.id, c.birthday]))
     const changed = new Map<string, CalendarMapping>()
 
     for (const mapping of state.mappings) {
@@ -630,36 +660,26 @@ export async function detectExternalChanges(): Promise<ExternalChange[]> {
         continue
       }
 
-      // Check if calendar event was modified since last sync
-      if (calEvent.lastModified && calEvent.lastModified > mapping.calendarLastModified) {
-        const calDate = calEvent.startDate.slice(0, 10)
+      // Only a save after Cortex last synced the event can be a change made in
+      // the calendar. Compared as instants: as text, EventKit's "…:12Z" sorts
+      // after Cortex's "…:12.345Z", though it is the earlier time.
+      if (Date.parse(calEvent.lastModified) > Date.parse(mapping.calendarLastModified)) {
+        // All-day events start at local midnight, which east of UTC is the
+        // previous UTC day, so the day is read in local time.
+        const day = localDate(new Date(calEvent.startDate))
 
         if (mapping.cortexType === 'assignment') {
-          // Check if deadline changed
-          const currentHash = mapping.lastSyncedHash
-          const title = calEvent.title
-          const newHash = syncHash({ title, deadline: calDate })
-          if (newHash !== currentHash) {
-            changes.push({
-              cortexId: mapping.cortexId,
-              cortexType: 'assignment',
-              field: 'deadline',
-              newValue: calDate,
-            })
-            changed.set(mappingKey(mapping), { ...mapping, lastSyncedHash: newHash, calendarLastModified: calEvent.lastModified })
+          const deadline = deadlines.get(mapping.cortexId)
+          if (deadline && deadline !== day) {
+            changes.push({ cortexId: mapping.cortexId, cortexType: 'assignment', field: 'deadline', oldValue: deadline, newValue: day })
+            changed.set(mappingKey(mapping), { ...mapping, lastSyncedHash: syncHash({ title: calEvent.title, deadline: day }), calendarLastModified: calEvent.lastModified })
           }
         } else if (mapping.cortexType === 'birthday') {
-          const calDate2 = calEvent.startDate.slice(0, 10)
-          const title = calEvent.title
-          const newHash = syncHash({ title, birthday: calDate2 })
-          if (newHash !== mapping.lastSyncedHash) {
-            changes.push({
-              cortexId: mapping.cortexId,
-              cortexType: 'birthday',
-              field: 'birthday',
-              newValue: calDate2,
-            })
-            changed.set(mappingKey(mapping), { ...mapping, lastSyncedHash: newHash, calendarLastModified: calEvent.lastModified })
+          const stored = birthdays.get(mapping.cortexId)
+          const birthday = stored ? birthdayFromCalendar(stored, day) : null
+          if (stored && birthday) {
+            changes.push({ cortexId: mapping.cortexId, cortexType: 'birthday', field: 'birthday', oldValue: stored, newValue: birthday })
+            changed.set(mappingKey(mapping), { ...mapping, lastSyncedHash: syncHash({ title: calEvent.title, birthday }), calendarLastModified: calEvent.lastModified })
           }
         }
       }
@@ -674,6 +694,7 @@ export async function detectExternalChanges(): Promise<ExternalChange[]> {
       })
     }
 
+    reportSyncHealth('external-pull')
     return changes
   } catch (e) {
     console.error('[Cortex] Calendar pull error:', e)
