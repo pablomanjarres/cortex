@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import type { Cadence } from '@/lib/habits'
 import { type HabitDraft } from './habitFormState'
+import { HabitPlanFields } from './HabitPlanFields'
 import type { HabitEditor } from './useHabitEditor'
 
 interface HabitEditFieldsProps {
@@ -17,14 +18,17 @@ interface HabitEditFieldsProps {
 export function HabitEditFields({ editor, compact = false }: HabitEditFieldsProps) {
   const { draft, setField, save } = editor
   return (
-    <div className="flex items-center gap-1.5">
-      <Input aria-label="Habit emoji" value={draft.emoji} onChange={(e) => setField('emoji', e.target.value)} className={cn(compact ? 'h-7 w-10 text-sm' : 'h-9 w-12', 'px-1 text-center')} />
-      <Input aria-label="Habit name" value={draft.name} onChange={(e) => setField('name', e.target.value)} onKeyDown={(e) => e.key === 'Enter' && save()} className={compact ? 'h-7 text-sm' : 'h-9 flex-1'} autoFocus />
-      <Select aria-label="Habit cadence" value={draft.cadence} onChange={(e) => setField('cadence', e.target.value as Cadence)} className={cn('w-auto', compact ? 'h-7 px-1 text-xs' : 'h-9 px-1 text-xs')}>
-        <option value="weekly">/wk</option>
-        <option value="monthly">/mo</option>
-      </Select>
-      <Input aria-label="Habit goal" value={draft.goal} onChange={(e) => setField('goal', e.target.value)} className={cn(compact ? 'h-7 w-12 text-sm' : 'h-9 w-14', 'px-1 text-center')} placeholder={draft.cadence === 'monthly' ? '1' : '7'} type="number" min={0} max={draft.cadence === 'monthly' ? 31 : 7} />
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center gap-1.5">
+        <Input aria-label="Habit emoji" value={draft.emoji} onChange={(e) => setField('emoji', e.target.value)} className={cn(compact ? 'h-7 w-10 text-sm' : 'h-9 w-12', 'px-1 text-center')} />
+        <Input aria-label="Habit name" value={draft.name} onChange={(e) => setField('name', e.target.value)} onKeyDown={(e) => e.key === 'Enter' && save()} className={compact ? 'h-7 text-sm' : 'h-9 flex-1'} autoFocus />
+        <Select aria-label="Habit cadence" value={draft.cadence} onChange={(e) => setField('cadence', e.target.value as Cadence)} className={cn('w-auto', compact ? 'h-7 px-1 text-xs' : 'h-9 px-1 text-xs')}>
+          <option value="weekly">/wk</option>
+          <option value="monthly">/mo</option>
+        </Select>
+        <Input aria-label="Habit goal" value={draft.goal} onChange={(e) => setField('goal', e.target.value)} className={cn(compact ? 'h-7 w-12 text-sm' : 'h-9 w-14', 'px-1 text-center')} placeholder={draft.cadence === 'monthly' ? '1' : '7'} type="number" min={0} max={draft.cadence === 'monthly' ? 31 : 7} />
+      </div>
+      <HabitPlanFields editor={editor} compact={compact} />
     </div>
   )
 }

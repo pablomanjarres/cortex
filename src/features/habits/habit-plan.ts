@@ -23,6 +23,11 @@ export function parseMonthDays(raw: string): number[] {
 export const formatMonthDays = (days: number[] = []): string =>
   days.map((day) => (day === LAST_DAY ? 'last' : String(day))).join(', ')
 
+const uniqueSorted = (dates: string[]) => [...new Set(dates)].sort()
+
+/** Adds a one-off date, keeping the list in order and without repeats. */
+export const addDate = (dates: string[], date: string): string[] => uniqueSorted([...dates, date])
+
 /** Picks or unpicks a weekday, keeping the list in order. */
 export const toggleWeekday = (days: number[], day: number): number[] =>
   (days.includes(day) ? days.filter((d) => d !== day) : [...days, day]).sort(byNumber)
@@ -48,6 +53,6 @@ export function withPlan<T extends Habit>(habit: T, cadence: Cadence, draft: Hab
   }
   const monthDays = parseMonthDays(draft.monthDays)
   if (monthDays.length > 0) next.monthDays = monthDays
-  if (draft.dates.length > 0) next.dates = [...new Set(draft.dates)].sort()
+  if (draft.dates.length > 0) next.dates = uniqueSorted(draft.dates)
   return next
 }
