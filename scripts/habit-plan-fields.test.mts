@@ -36,7 +36,8 @@ test('a daily habit offers no weekdays to plan', () => {
 test('a monthly habit offers days of the month and removable one-off dates', () => {
   const markup = render({ cadence: 'monthly', goal: '1', monthDays: '1, last', dates: ['2027-01-16', '2027-02-13'] })
   assert.match(markup, /aria-label="Days of the month"[^>]*value="1, last"|value="1, last"[^>]*aria-label="Days of the month"/)
-  assert.match(markup, /type="date"/)
-  assert.deepEqual([...markup.matchAll(/aria-label="Remove ([^"]+)"/g)].map(([, date]) => date), ['Jan 16', 'Feb 13'])
+  assert.match(markup, /aria-label="Planned date"[^>]*type="date"|type="date"[^>]*aria-label="Planned date"/)
+  assert.match(markup, /disabled=""[^>]*aria-label="Add planned date"|aria-label="Add planned date"[^>]*disabled=""/)
+  assert.deepEqual([...markup.matchAll(/aria-label="Remove ([^"]+)"/g)].map(([, date]) => date), ['Jan 16, 2027', 'Feb 13, 2027'])
   assert.deepEqual(pressedDays(markup), [])
 })
