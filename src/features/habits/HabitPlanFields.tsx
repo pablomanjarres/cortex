@@ -1,5 +1,7 @@
-import { X } from 'lucide-react'
+import { useState } from 'react'
+import { Plus, X } from 'lucide-react'
 
+import { Button } from '@/components/ui/button'
 import { Chip } from '@/components/ui/chip'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
@@ -18,8 +20,9 @@ const WEEK = [
   { day: 0, short: 'S', name: 'Sunday' },
 ]
 
-const shortDate = (date: string) =>
-  new Date(`${date}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+// The year stays visible, so a two-digit year typed as 27 shows up as year 27 instead of passing for 2027.
+const dateLabel = (date: string) =>
+  new Date(`${date}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 
 /** The days a habit is planned for: weekdays when weekly, days of the month and dates when monthly. */
 export function HabitPlanFields({ editor, compact = false }: { editor: HabitEditor; compact?: boolean }) {
@@ -38,23 +41,43 @@ export function HabitPlanFields({ editor, compact = false }: { editor: HabitEdit
       </div>
     )
   }
-  const fieldSize = compact ? 'h-7 text-xs' : 'h-9 text-sm'
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       <Input aria-label="Days of the month" placeholder="Days: 1, 15, last" value={draft.monthDays}
-        onChange={(e) => setField('monthDays', e.target.value)} className={cn(fieldSize, 'w-32')} />
-      {/* Picking a date adds it to the list and clears the field for the next one. */}
-      <Input aria-label="Add a planned date" type="date" value=""
-        onChange={(e) => e.target.value && setField('dates', addDate(draft.dates, e.target.value))} className={cn(fieldSize, 'w-auto')} />
-      {draft.dates.map((date) => (
+        onChange={(e) => setField('monthDays', e.target.value)} className={cn(compact ? 'h-7 text-xs' : 'h-9 text-sm', 'w-32')} />
+      <PlannedDates dates={draft.dates} onChange={(dates) => setField('dates', dates)} compact={compact} />
+    </div>
+  )
+}
+
+/**
+ * One-off dates as removable chips. The date box keeps what is typed until + or Enter adds it,
+ * because a year typed digit by digit passes through values such as 0002 on the way to 2027.
+ */
+function PlannedDates({ dates, onChange, compact }: { dates: string[]; onChange: (dates: string[]) => void; compact: boolean }) {
+  const [pending, setPending] = useState('')
+  const add = () => {
+    if (!pending) return
+    onChange(addDate(dates, pending))
+    setPending('')
+  }
+  return (
+    <>
+      <Input aria-label="Planned date" type="date" value={pending} onChange={(e) => setPending(e.target.value)}
+        onKeyDown={(e) => e.key === 'Enter' && add()} className={cn(compact ? 'h-7 text-xs' : 'h-9 text-sm', 'w-auto')} />
+      <Button variant="ghost" size={compact ? 'icon-xs' : 'icon-sm'} className={compact ? undefined : 'size-9'}
+        onClick={add} disabled={!pending} aria-label="Add planned date">
+        <Plus />
+      </Button>
+      {dates.map((date) => (
         <Chip key={date} size="sm" className="pr-1">
-          {shortDate(date)}
-          <button type="button" aria-label={`Remove ${shortDate(date)}`} className="rounded-full p-0.5 hover:text-foreground"
-            onClick={() => setField('dates', draft.dates.filter((d) => d !== date))}>
+          {dateLabel(date)}
+          <button type="button" aria-label={`Remove ${dateLabel(date)}`} className="rounded-full p-0.5 hover:text-foreground"
+            onClick={() => onChange(dates.filter((d) => d !== date))}>
             <X className="size-3" />
           </button>
         </Chip>
       ))}
-    </div>
+    </>
   )
 }
