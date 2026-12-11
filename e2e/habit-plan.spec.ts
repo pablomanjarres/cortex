@@ -37,3 +37,15 @@ test('a monthly habit saves its days of the month and one-off dates', async ({ p
 
   await expect.poll(() => backend.stores['cortex-habits']).toContainEqual({ ...review, monthDays: [1, 15, 31], dates: ['2027-05-05'] })
 })
+
+test('a date left in the date box without + is saved with the habit', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-11T15:00:00Z'))
+  const backend = await mockStores(page, { 'cortex-habits': [workout, review], 'cortex-habits-history': {} })
+
+  await page.goto('/#/habits')
+  await page.getByRole('row', { name: /Monthly review/ }).getByRole('button', { name: 'Edit habit', exact: true }).click()
+  await page.getByRole('textbox', { name: 'Planned date', exact: true }).pressSequentially('05052027')
+  await page.getByRole('button', { name: 'Save habit', exact: true }).click()
+
+  await expect.poll(() => backend.stores['cortex-habits']).toContainEqual({ ...review, dates: ['2027-05-05'] })
+})
