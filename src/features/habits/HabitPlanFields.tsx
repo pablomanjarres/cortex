@@ -34,7 +34,7 @@ export function HabitPlanFields({ editor, compact = false }: { editor: HabitEdit
       <div role="group" aria-label="Planned weekdays" className="flex flex-wrap items-center gap-1">
         {WEEK.map(({ day, short, name }) => (
           <Chip key={day} selectable size="sm" selected={draft.weekdays.includes(day)} aria-label={name}
-            onClick={() => setField('weekdays', toggleWeekday(draft.weekdays, day))} className="w-6 justify-center px-0">
+            onClick={() => setField('weekdays', toggleWeekday(draft.weekdays, day))} className={cn('justify-center p-0', compact ? 'size-5' : 'size-7')}>
             {short}
           </Chip>
         ))}
