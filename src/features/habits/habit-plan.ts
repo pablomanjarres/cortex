@@ -6,6 +6,8 @@ export interface HabitPlanDraft {
   weekdays: number[]
   monthDays: string
   dates: string[]
+  /** A date typed in the date box but not added with + yet. Saving keeps it. */
+  typedDate?: string
 }
 
 const LAST_DAY = 31
@@ -53,6 +55,7 @@ export function withPlan<T extends Habit>(habit: T, cadence: Cadence, draft: Hab
   }
   const monthDays = parseMonthDays(draft.monthDays)
   if (monthDays.length > 0) next.monthDays = monthDays
-  if (draft.dates.length > 0) next.dates = uniqueSorted(draft.dates)
+  const dates = draft.typedDate ? addDate(draft.dates, draft.typedDate) : uniqueSorted(draft.dates)
+  if (dates.length > 0) next.dates = dates
   return next
 }

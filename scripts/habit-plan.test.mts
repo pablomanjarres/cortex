@@ -36,6 +36,12 @@ test('a monthly habit keeps its days of the month and its one-off dates, sorted 
   assert.deepEqual(withPlan(saved, 'monthly', { weekdays: [], monthDays: '', dates: [] }), review)
 })
 
+test('a date typed in the box but not added yet is saved with the habit', () => {
+  const saved = withPlan(review, 'monthly', { weekdays: [], monthDays: '', dates: ['2027-02-13'], typedDate: '2027-01-16' })
+  assert.deepEqual(saved, { ...review, dates: ['2027-01-16', '2027-02-13'] })
+  assert.deepEqual(withPlan(review, 'monthly', { weekdays: [], monthDays: '', dates: [], typedDate: '' }), review)
+})
+
 test('the editor starts from what the habit has saved', () => {
   assert.deepEqual(planDraft({ ...review, monthDays: [15, 31], dates: ['2027-01-16'] }), { weekdays: [], monthDays: '15, last', dates: ['2027-01-16'] })
   assert.deepEqual(planDraft({ ...workout, weekdays: [1, 3] }), { weekdays: [1, 3], monthDays: '', dates: [] })
