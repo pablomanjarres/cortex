@@ -1256,11 +1256,14 @@ server.tool(
 
 server.tool(
   "update_event",
-  "Update an existing calendar event. On a recurring event this moves the whole series by default; pass span='thisEvent' to change only one occurrence.",
+  "Update an existing calendar event. Every occurrence of a recurring event shares one eventId, which names the series: a change applies to all of its occurrences. This tool cannot change a single chosen occurrence.",
   {
     eventId: z.string(),
     title: z.string().optional(),
-    startDate: z.string().optional(),
+    startDate: z
+      .string()
+      .optional()
+      .describe("On a recurring event this sets the start of the series (its first occurrence), and occurrences before it are dropped. To move one week's occurrence, don't use this."),
     endDate: z.string().optional(),
     isAllDay: z.boolean().optional(),
     notes: z.string().optional(),
@@ -1268,12 +1271,12 @@ server.tool(
       .string()
       .optional()
       .describe(
-        'Replace the recurrence rule, e.g. "FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20261128". Omit to leave it alone; pass "" to strip it and make the event one-off.',
+        'Replace the whole recurrence rule, e.g. "FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20261128". Omit to leave it alone; pass "" to strip it and make the event one-off. get_events reports only the frequency (no BYDAY or UNTIL), so never pass its value back unchanged.',
       ),
     span: z
       .enum(["thisEvent", "futureEvents"])
       .optional()
-      .describe("Which occurrences to change. Defaults to futureEvents (the whole series)."),
+      .describe("Defaults to futureEvents: the whole series. thisEvent detaches the series' first occurrence only, not the occurrence you may have in mind."),
   },
   async ({ eventId, ...updates }) => run(() =>
     cortexPost(`/api/calendar/update/${encodeURIComponent(eventId)}`, updates)
