@@ -20,6 +20,11 @@ interface CalendarEventPayload {
   createCalendarIfMissing?: boolean
 }
 
+/** Which occurrences an update touches; defaults to the whole series. */
+type UpdateSpan = 'thisEvent' | 'futureEvents'
+
+type CalendarUpdatePayload = Partial<CalendarEventPayload> & { span?: UpdateSpan }
+
 interface CalendarEventResult {
   id: string
   title: string
@@ -43,6 +48,8 @@ export interface CalendarMapping {
 export interface CalendarSyncState {
   mappings: CalendarMapping[]
   lastPolled: string
+  /** Set once the one-time span-bug repair below has run. */
+  spanRepairDone?: boolean
 }
 
 // ── Sync health breadcrumbs ──────────────────────────────────────────────────
@@ -209,8 +216,38 @@ function normalizeState(value: CalendarSyncState | null | undefined): CalendarSy
   return value
 }
 
+/**
+ * One-time repair for the `.thisEvent` span bug.
+ *
+ * Every birthday update made under that bug detached an occurrence instead of
+ * moving the series — and still recorded a current `lastSyncedHash`. So the
+ * hash check short-circuits and the sync never retries, leaving the yearly
+ * series stuck on the old date forever. Clearing those hashes makes the next
+ * pass re-issue the update, which now moves the whole series and restores the
+ * FREQ=YEARLY rule.
+ *
+ * Only birthdays are affected: assignments and exams are one-off events, where
+ * the old span behaved correctly. Safe to apply twice: once the flag is set it
+ * changes nothing.
+ */
+function repairSpanBugHashes(state: CalendarSyncState): CalendarSyncState {
+  if (state.spanRepairDone) return state
+  return {
+    ...state,
+    spanRepairDone: true,
+    mappings: state.mappings.map((m) =>
+      m.cortexType === 'birthday' ? { ...m, lastSyncedHash: '' } : m,
+    ),
+  }
+}
+
 async function getState(): Promise<CalendarSyncState> {
-  return normalizeState(await readStoreLatest<CalendarSyncState>(STORE_KEY, DEFAULT_STATE))
+  const state = normalizeState(await readStoreLatest<CalendarSyncState>(STORE_KEY, DEFAULT_STATE))
+  if (state.spanRepairDone) return state
+  // Saved as a functional update like every other change to this table, so a
+  // mapping another client added in the meantime is repaired, not erased.
+  updateStoreValue(STORE_KEY, DEFAULT_STATE, (prev) => repairSpanBugHashes(normalizeState(prev)))
+  return repairSpanBugHashes(state)
 }
 
 // Contacts, assignments and classes number their ids independently (an
@@ -268,7 +305,7 @@ async function calendarAPI() {
       const res = await fetch('/api/calendar/create', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
       return res.json()
     },
-    update: async (eventId: string, payload: Partial<CalendarEventPayload>) => {
+    update: async (eventId: string, payload: CalendarUpdatePayload) => {
       const res = await fetch(`/api/calendar/update/${encodeURIComponent(eventId)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
       return res.json()
     },

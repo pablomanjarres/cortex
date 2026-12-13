@@ -110,6 +110,32 @@ test('a save from this window keeps mappings another client added meanwhile', as
   assert.deepEqual(storedMappings().map((m) => m.cortexId).sort(), ['c1', 'c2', 'c3'])
 })
 
+test('a birthday the old update bug left on its old date is moved once after the upgrade', async () => {
+  const oldWindow = await freshSync()
+  const contact = { id: 'p4', name: 'Ana Torres', birthday: '2027-03-18' }
+  await oldWindow.syncBirthdayToCalendar(contact, 'upsert')
+  await settle()
+
+  // The old helper saved updates with span .thisEvent: the series stayed on the
+  // old date while the mapping recorded the new one as synced. A store saved
+  // back then has no repair flag.
+  const id = mappingFor('p4')?.calendarEventId ?? ''
+  const event = calendar.events.get(id)
+  assert.ok(event)
+  event.startDate = '2027-03-15'
+  writeFromOtherClient<{ spanRepairDone?: boolean }>(SYNC_KEY, (state) => ({ ...state, spanRepairDone: undefined }))
+
+  const upgraded = await freshSync()
+  await upgraded.reconcileBirthdays([contact])
+  await settle()
+  assert.equal(calendar.events.get(id)?.startDate, '2027-03-18', 'the series moves to the stored birthday')
+  assert.equal(calendar.updated, 1)
+
+  await upgraded.reconcileBirthdays([contact])
+  await settle()
+  assert.equal(calendar.updated, 1, 'the repair runs once; after it an up-to-date birthday is left alone')
+})
+
 test('a sync right after another one sees the mapping it just saved', async () => {
   const sync = await freshSync()
   const assignment = { id: 'a1', name: 'Lab 3', courseId: 'c-eda', deadline: '2027-03-15', done: false }
