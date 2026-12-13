@@ -2,6 +2,7 @@ import type { GitHubStats, LemonStats, VercelStats, SupabaseStats } from './metr
 import type { CloudCostCache, CloudCostSettings, CloudCostSourceStatus, CloudProvider } from '../../electron/cloud-cost-types'
 import type { WorkEvidence, WorkHoursCommand, WorkHoursState } from '../../electron/work-hours-model'
 import type { KnowledgeLinkResult } from '../../electron/knowledge/refs'
+import type { UpdateEventPayload } from '../../electron/calendar'
 
 export interface ProjectInfo {
   name: string
@@ -51,11 +52,6 @@ interface CreateEventPayload {
   recurrence?: string
   skipDates?: string[] // YYYY-MM-DD occurrences of the recurring event to leave out
 }
-
-/** Which occurrences an update touches; defaults to the whole series. */
-type UpdateSpan = 'thisEvent' | 'futureEvents'
-
-type UpdateEventPayload = Partial<CreateEventPayload> & { span?: UpdateSpan }
 
 interface ElectronAPI {
   platform: string

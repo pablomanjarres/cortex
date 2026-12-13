@@ -20,10 +20,9 @@ interface CalendarEventPayload {
   createCalendarIfMissing?: boolean
 }
 
-/** Which occurrences an update touches; defaults to the whole series. */
-type UpdateSpan = 'thisEvent' | 'futureEvents'
-
-type CalendarUpdatePayload = Partial<CalendarEventPayload> & { span?: UpdateSpan }
+// The update payload is the Electron bridge's own, so the HTTP fallback below
+// accepts exactly what IPC does (span included) instead of a copy that drifts.
+type CalendarUpdatePayload = Parameters<NonNullable<Window['electronAPI']>['calendar']['updateEvent']>[1]
 
 interface CalendarEventResult {
   id: string
