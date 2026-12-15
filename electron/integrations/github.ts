@@ -1,19 +1,16 @@
+import { weekStart } from './week.js'
+
 const GITHUB_GRAPHQL = 'https://api.github.com/graphql'
 
 function localDate(d: Date = new Date()): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-/** Monday (local) of the week containing `d`, at local midnight. */
-function mondayOfWeek(d: Date = new Date()): Date {
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7))
-}
-
 /**
  * Local midnight of `d` as an ISO timestamp WITH the machine's UTC offset
  * (e.g. 2026-07-06T00:00:00-05:00). GitHub search parses bare dates as UTC,
- * which would shift the week boundary — the explicit offset keeps "since
- * Monday" meaning the local Monday.
+ * which would shift the week boundary — the explicit offset keeps "since the
+ * week started" meaning the local day.
  */
 function localMidnightISO(d: Date): string {
   const off = -d.getTimezoneOffset()
@@ -28,7 +25,7 @@ interface GitHubStats {
   commitsToday: number
   commitsWeek: number
   prsOpen: number
-  /** PRs authored by the viewer merged since Monday (local) — matches the "(week)" label. */
+  /** PRs authored by the viewer merged since the week started (local) — matches the "(week)" label. */
   prsMergedWeek: number
   repoCount: number
   followers: number
@@ -126,7 +123,7 @@ export async function getGitHubStats(token: string): Promise<GitHubStats> {
     from: windowStart.toISOString(),
     to: now.toISOString(),
     openQ: `is:pr author:${login} is:open`,
-    mergedQ: `is:pr author:${login} is:merged merged:>=${localMidnightISO(mondayOfWeek(now))}`,
+    mergedQ: `is:pr author:${login} is:merged merged:>=${localMidnightISO(weekStart(now))}`,
   })
 
   // Per-repo day-bucketed commit nodes → per-day totals (commit-only),
@@ -146,7 +143,11 @@ export async function getGitHubStats(token: string): Promise<GitHubStats> {
   }
 
   const commitsToday = commitTimeline[commitTimeline.length - 1]?.commits ?? 0
-  const commitsWeek = commitTimeline.slice(-7).reduce((sum, d) => sum + d.commits, 0)
+  // Since the week started, like the merged-PR count, not a rolling seven days.
+  const thisWeekStart = localDate(weekStart(now))
+  const commitsWeek = commitTimeline
+    .filter((d) => d.date >= thisWeekStart)
+    .reduce((sum, d) => sum + d.commits, 0)
 
   // Streak — consecutive days with contributions, ending today
   let streak = 0

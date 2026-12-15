@@ -10,7 +10,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ThemedTooltip, axisProps, chartColors, cssVar } from '@/lib/chart-theme'
 import { cn } from '@/lib/utils'
 import { useStore, readStore } from '@/lib/store'
-import { localDate, getISOWeek, getWeekDates, getWeekLabel, formatMinutes } from '@/lib/date-utils'
+import { WEEK_DAY_LABELS, localDate, getWeekDates, getWeekId, getWeekLabel, formatMinutes } from '@/lib/date-utils'
 import { useDailyHabits } from '@/lib/use-daily-habits'
 import { isActiveHabit, type Habit } from '@/lib/habits'
 import { weeklyHabitScore } from '@/features/habits/habit-progress'
@@ -79,8 +79,6 @@ function formatDate(iso: string): string {
   return new Date(iso + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
 }
 
-const weekDayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
-
 // Gym sessions are persisted as a 1-element array (`[session]`); collapse to a
 // single WorkoutSession so `.exercises` access is always valid.
 const firstWorkout = (raw: unknown): WorkoutSession | null => normalizeSessions(raw)[0] ?? null
@@ -121,7 +119,7 @@ export function StatsPage() {
 
   // --- Week View Data -------------------------------------
   const weekDates = useMemo(() => getWeekDates(selectedDate), [selectedDate])
-  const weekId = useMemo(() => getISOWeek(weekDates[0]), [weekDates])
+  const weekId = useMemo(() => getWeekId(weekDates[0]), [weekDates])
 
   const [weekSessions, setWeekSessions] = useState<{ date: string; sessions: number; minutes: number }[]>([])
   const [weekGtm, setWeekGtm] = useState<GtmDailyLog[]>([])
@@ -327,7 +325,7 @@ export function StatsPage() {
             <WidgetCard title="Sprint sessions" description={`${weekSessions.reduce((s, d) => s + d.sessions, 0)} sessions · avg ${(weekSessions.reduce((s, d) => s + d.sessions, 0) / 7).toFixed(1)}/day`} delay={0.05}>
               <div className="h-[140px] sm:h-[180px]">
                 <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={weekSessions.map((d, i) => ({ day: weekDayNames[i], sessions: d.sessions }))}>
+                  <AreaChart data={weekSessions.map((d, i) => ({ day: WEEK_DAY_LABELS[i], sessions: d.sessions }))}>
                     <XAxis dataKey="day" {...axisProps()} />
                     <YAxis allowDecimals={false} {...axisProps()} width={25} />
                     <Tooltip content={<ThemedTooltip />} cursor={{ stroke: cssVar('--border') }} />
@@ -341,7 +339,7 @@ export function StatsPage() {
             <WidgetCard title="Deep work" description={`${formatMinutes(weekSessions.reduce((s, d) => s + d.minutes, 0))} total · avg ${(weekSessions.reduce((s, d) => s + d.minutes, 0) / 7 / 60).toFixed(1)}h/day`} delay={0.1}>
               <div className="h-[140px] sm:h-[180px]">
                 <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={weekSessions.map((d, i) => ({ day: weekDayNames[i], hours: Math.round(d.minutes / 60 * 10) / 10 }))}>
+                  <AreaChart data={weekSessions.map((d, i) => ({ day: WEEK_DAY_LABELS[i], hours: Math.round(d.minutes / 60 * 10) / 10 }))}>
                     <XAxis dataKey="day" {...axisProps()} />
                     <YAxis {...axisProps()} width={30} unit="h" />
                     <Tooltip content={<ThemedTooltip formatter={(value) => `${value}h`} />} cursor={{ stroke: cssVar('--border') }} />
@@ -417,7 +415,7 @@ export function StatsPage() {
               const weekGymChart = weekDates.map((d, i) => {
                 const w = weekWorkouts.find(s => s.date === d)
                 return {
-                  day: weekDayNames[i],
+                  day: WEEK_DAY_LABELS[i],
                   type: w?.workoutName || '',
                   sets: w ? sessionStats(w).sets : 0,
                   fill: w ? (gymColor(w.workoutName) || cssVar('--muted-foreground')) : cssVar('--muted'),

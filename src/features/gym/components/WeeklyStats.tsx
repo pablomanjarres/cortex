@@ -1,5 +1,6 @@
 import { motion, useReducedMotion } from 'framer-motion'
 import type { WorkoutDay, WorkoutSession, BodyStats } from '@/types/gym'
+import { WEEK_DAY_LABELS, weekdayIndex } from '@/lib/date-utils'
 import { WEEKLY_SESSION_TARGET, formatVolumeK, sessionStats } from '../domain/workout-sessions'
 
 interface WeeklyStatsProps {
@@ -9,19 +10,17 @@ interface WeeklyStatsProps {
   bodyStats: BodyStats[]
 }
 
-const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
-
 export function WeeklyStats({ weekSessions, weekDates, bodyStats }: WeeklyStatsProps) {
   const reduceMotion = useReducedMotion()
   const completed = weekSessions.length
   const target = WEEKLY_SESSION_TARGET
   const pct = Math.min(100, Math.round((completed / target) * 100))
-  const todayIdx = (new Date().getDay() + 6) % 7 // 0=Mon
+  const todayIdx = weekdayIndex()
 
   // Map each day to its sessions (supports multiple workouts per day)
   const dayStatus = weekDates.map((date, i) => {
     const sessions = weekSessions.filter(s => s.date === date)
-    return { date, dayLabel: DAY_LABELS[i], sessions, isToday: i === todayIdx }
+    return { date, dayLabel: WEEK_DAY_LABELS[i], sessions, isToday: i === todayIdx }
   })
 
   // Total volume this week

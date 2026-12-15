@@ -1,4 +1,4 @@
-import { getISOWeek } from '@/lib/date-utils'
+import { getWeekDates, getWeekId, localDate, weekdayIndex } from '@/lib/date-utils'
 import type { Habit } from '@/lib/habits'
 import type { SprintSession } from '@/lib/sprint-context'
 import type { HabitHistory } from '@/features/habits/habit-migration'
@@ -15,7 +15,7 @@ export interface FounderHistoryEntry {
   prsMerged: number
 }
 
-/** The stored `cortex-weekly-audit-<ISO week>` record. */
+/** The stored `cortex-weekly-audit-<week id>` record. */
 export interface WeeklyAudit {
   weekId: string
   weekStart: string
@@ -28,7 +28,18 @@ export interface WeeklyAudit {
 
 export const weeklyAuditKey = (weekId: string) => `cortex-weekly-audit-${weekId}`
 
-/** Builds the audit for the Monday–Sunday week in `weekDates` from stored day data. */
+/**
+ * The week to audit on `today` (YYYY-MM-DD): the one that just ended, on the
+ * day a new week opens. Null on every other day.
+ */
+export function weekToAudit(today: string): string[] | null {
+  const day = new Date(today + 'T00:00:00')
+  if (weekdayIndex(day) !== 0) return null
+  day.setDate(day.getDate() - 7)
+  return getWeekDates(localDate(day))
+}
+
+/** Builds the audit for the week in `weekDates` from stored day data. */
 export function buildWeeklyAudit({ weekDates, sessionsByDay, habits, habitHistory, founderHistory, generatedAt }: {
   weekDates: string[]
   sessionsByDay: SprintSession[][]
@@ -48,7 +59,7 @@ export function buildWeeklyAudit({ weekDates, sessionsByDay, habits, habitHistor
   const latest = weekFounder.at(-1)
 
   return {
-    weekId: getISOWeek(weekDates[0]),
+    weekId: getWeekId(weekDates[0]),
     weekStart: weekDates[0],
     weekEnd: weekDates[6],
     sprintStats: { totalSessions, totalDeepWork, avgPerDay: Math.round(totalSessions / 7 * 10) / 10, bestDay },

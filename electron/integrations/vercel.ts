@@ -1,3 +1,5 @@
+import { weekStart } from './week.js'
+
 const VERCEL_API = 'https://api.vercel.com'
 const DEPLOYMENTS_CAP = 300
 
@@ -65,11 +67,7 @@ function createdMs(d: VercelDeployment): number {
 export async function getVercelStats(token: string): Promise<VercelStats> {
   const now = new Date()
   const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
-  // Monday (local) of the current week — "this week" matches the app-wide convention.
-  const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7))
-  const weekStart = monday.getTime()
-
-  const deployments = (await listDeploymentsSince(token, weekStart))
+  const deployments = (await listDeploymentsSince(token, weekStart(now).getTime()))
     .sort((a, b) => createdMs(b) - createdMs(a))
 
   const deploymentsWeek = deployments.length

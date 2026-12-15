@@ -2299,7 +2299,7 @@ const DEFAULT_TARGETS: McpNutritionTargets = { protein: 156, calories: 3150, wat
 function localDateOf(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
-// Monday (YYYY-MM-DD) of the week containing dateStr — matches the app's getWeekDates()[0].
+// Monday (YYYY-MM-DD) of the market week containing dateStr — matches the app's marketWeekStart().
 function weekStartMonday(dateStr?: string): string {
   const d = new Date((dateStr || today()) + "T00:00:00");
   const day = d.getDay();

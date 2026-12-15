@@ -3,21 +3,17 @@ import { Plus, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Chip } from '@/components/ui/chip'
 import { Input } from '@/components/ui/input'
+import { WEEK_DAYS } from '@/lib/date-utils'
 import { cn } from '@/lib/utils'
 import { addDate, toggleWeekday } from './habit-plan'
 import { parseGoal } from './habit-progress'
 import type { HabitEditor } from './useHabitEditor'
 
-// Monday first, as the habits grid shows the week; 0 is Sunday.
-const WEEK = [
-  { day: 1, short: 'M', name: 'Monday' },
-  { day: 2, short: 'T', name: 'Tuesday' },
-  { day: 3, short: 'W', name: 'Wednesday' },
-  { day: 4, short: 'T', name: 'Thursday' },
-  { day: 5, short: 'F', name: 'Friday' },
-  { day: 6, short: 'S', name: 'Saturday' },
-  { day: 0, short: 'S', name: 'Sunday' },
-]
+// Weekdays as Date.getDay() counts them, 0 being Sunday.
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+
+// In the order the habits grid shows the week.
+const WEEK = WEEK_DAYS.map((day) => ({ day, short: DAY_NAMES[day][0], name: DAY_NAMES[day] }))
 
 // The year stays visible, so a two-digit year typed as 27 shows up as year 27 instead of passing for 2027.
 const dateLabel = (date: string) =>
