@@ -25,7 +25,7 @@ interface GitHubStats {
   commitsToday: number
   commitsWeek: number
   prsOpen: number
-  /** PRs authored by the viewer merged since Monday (local) — matches the "(week)" label. */
+  /** PRs authored by the viewer merged since the week started (local) — matches the "(week)" label. */
   prsMergedWeek: number
   repoCount: number
   followers: number

@@ -1,7 +1,11 @@
 import { ArrowRight, BookOpen, CalendarDays, ListTodo, Sparkles } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { WEEK_DAY_LABELS } from '@/lib/date-utils'
 import { fmtDate, type Assignment, type Course } from './student-types'
 import type { StudentOverview } from './student-overview'
+
+// The days "this week" covers, e.g. "Sun–Sat".
+const WEEK_RANGE = `${WEEK_DAY_LABELS[0]}–${WEEK_DAY_LABELS[6]}`
 
 export function StudentOverviewCards({ semester, today, overview, priorityCourse, onOpenPriority, onAddCourse, onAddAssignment }: {
   semester: string
@@ -56,7 +60,7 @@ export function StudentOverviewCards({ semester, today, overview, priorityCourse
       <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-1">
         <div className="flex min-h-28 flex-col justify-between rounded-[1.4rem] border border-success/20 bg-progress-surface p-4 text-foreground shadow-card">
           <div className="flex items-center justify-between gap-2 text-sm font-semibold"><span>This week</span><CalendarDays className="size-5" /></div>
-          <div><p className="font-mono text-3xl font-semibold tabular-nums">{overview.dueThisWeek}</p><p className="text-xs">{overview.dueThisWeek === 1 ? 'open deadline' : 'open deadlines'} · Mon–Sun</p></div>
+          <div><p className="font-mono text-3xl font-semibold tabular-nums">{overview.dueThisWeek}</p><p className="text-xs">{overview.dueThisWeek === 1 ? 'open deadline' : 'open deadlines'} · {WEEK_RANGE}</p></div>
         </div>
         <div className="surface flex min-h-28 flex-col justify-between rounded-[1.4rem] p-4">
           <div className="flex items-center justify-between gap-2 text-sm font-semibold text-muted-foreground"><span>Open work</span><ListTodo className="size-5 text-warning" /></div>
