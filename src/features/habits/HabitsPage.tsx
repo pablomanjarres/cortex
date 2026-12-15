@@ -1,7 +1,7 @@
 import { DateStepper } from '@/components/shared/DateStepper'
 import { useState, useEffect, useRef, Fragment } from 'react'
 import { readStore, useStore } from '@/lib/store'
-import { getWeekDates, localDate, getWeekLabel } from '@/lib/date-utils'
+import { WEEK_DAY_LABELS, getWeekDates, localDate, getWeekLabel, weekdayIndex } from '@/lib/date-utils'
 import { cn } from '@/lib/utils'
 import { PageShell } from '@/components/shared/PageShell'
 import { WidgetCard } from '@/components/widgets/WidgetCard'
@@ -15,7 +15,7 @@ import { ActiveHabitActions, HabitDayToggle, HabitGoalProgress } from './HabitCo
 import { HabitNoteButton, HabitNoteEditor } from './HabitNotes'
 import { OnHoldHabitsSection } from './OnHoldHabitsSection'
 import { emptyHabitDraft, type HabitDraft } from './habitFormState'
-import { migrateLegacyHabitHistory, weekDays, type HabitHistory } from './habit-migration'
+import { migrateLegacyHabitHistory, type HabitHistory } from './habit-migration'
 import { DEFAULT_HABITS, LEGACY_DEFAULT_HABIT_IDS } from './habit-defaults'
 import { habitGoalLabel, habitProgress, habitStreak, weeklyHabitScore, withGoal } from './habit-progress'
 import { useHabitEditor } from './useHabitEditor'
@@ -140,10 +140,7 @@ export function HabitsPage() {
   const getProgress = (habit: Habit) => habitProgress(habit, habitHistory, weekDates)
   const { score: weeklyScore, completed: totalCompleted, goals: totalGoals } = weeklyHabitScore(habits, habitHistory, weekDates)
 
-  const todayDayIndex = (() => {
-    const d = new Date().getDay()
-    return (d + 6) % 7 // 0=Mon, 6=Sun
-  })()
+  const todayDayIndex = weekdayIndex()
 
   const habitActions = (habit: Habit, dense: boolean) => (
     <ActiveHabitActions
@@ -169,7 +166,7 @@ export function HabitsPage() {
           </span>
         )}
       </td>
-      {weekDays.map((day, dayIndex) => (
+      {WEEK_DAY_LABELS.map((day, dayIndex) => (
         <td key={day} className="py-2.5 text-center">
           <HabitDayToggle
             habitName={habit.name}
@@ -190,7 +187,7 @@ export function HabitsPage() {
     </tr>
     {expandedNoteId === habit.id && (
       <tr>
-        <td colSpan={weekDays.length + 3} className="px-0 pb-3 pt-0">
+        <td colSpan={WEEK_DAY_LABELS.length + 3} className="px-0 pb-3 pt-0">
           <HabitNoteEditor habit={habit} onChange={(value) => setHabitContext(habit.id, value)} />
         </td>
       </tr>
@@ -254,7 +251,7 @@ export function HabitsPage() {
                   </div>
                   {/* Day circles */}
                   <div className="grid grid-cols-7 gap-0.5">
-                    {weekDays.map((day, i) => (
+                    {WEEK_DAY_LABELS.map((day, i) => (
                       <HabitDayToggle
                         key={day}
                         habitName={habit.name}
@@ -317,7 +314,7 @@ export function HabitsPage() {
             <thead>
               <tr>
                 <th className="pb-3 text-left font-mono text-2xs font-medium uppercase tracking-wider text-muted-foreground">Habit</th>
-                {weekDays.map((day) => (
+                {WEEK_DAY_LABELS.map((day) => (
                   <th key={day} className="w-12 pb-3 text-center font-mono text-2xs font-medium uppercase tracking-wider text-muted-foreground">
                     {day}
                   </th>
@@ -332,7 +329,7 @@ export function HabitsPage() {
                 if (catHabits.length === 0) return null
                 return [
                   <tr key={`cat-${cat}`}>
-                    <td colSpan={weekDays.length + 3} className="px-0 pb-1 pt-4">
+                    <td colSpan={WEEK_DAY_LABELS.length + 3} className="px-0 pb-1 pt-4">
                       <span className="font-mono text-2xs uppercase tracking-widest text-foreground-faint">{cat}</span>
                     </td>
                   </tr>,
