@@ -1,3 +1,5 @@
+import { budgetYears, financeYear, withFinanceYear, type BudgetYearRows } from '../../lib/finance-years.ts'
+
 export type ItemType = 'Income' | 'Expense' | 'Subscription'
 
 export interface FinanceItem {
@@ -25,6 +27,29 @@ export interface FinanceData {
   items: FinanceItem[]
   oneTimePayments?: OneTimePayment[]
   accountFeePayments?: Record<string, Record<string, number>>
+  /** Rows for each budget year after `year`, keyed by year. */
+  years?: Record<string, BudgetYearRows<FinanceItem>>
+}
+
+/**
+ * Starts `year` from December of the year before: costs keep December's amount in every month,
+ * income rows come along with no amounts, and nothing is paid or received yet. A year that
+ * already exists, or that has no year before it, leaves the data as it is.
+ */
+export function startFinanceYear(data: FinanceData, year: number): FinanceData {
+  if (budgetYears(data).includes(year)) return data
+  const previous = financeYear(data, year - 1)
+  if (!previous) return data
+  const items = previous.items.flatMap((item): FinanceItem[] => {
+    const carried: FinanceItem = { ...item }
+    delete carried.paid
+    delete carried.paidAmounts
+    delete carried.receivedAmounts
+    if (item.type === 'Income') return [{ ...carried, months: Array(12).fill(0) }]
+    const december = item.months[11] || 0
+    return december > 0 ? [{ ...carried, months: Array(12).fill(december), paid: Array(12).fill(false) }] : []
+  })
+  return withFinanceYear(data, { ...previous, year, items })
 }
 
 export const FINANCE_CATEGORIES = ['AI', 'Infrastructure', 'Creative', 'Productivity', 'Apps', 'Food', 'Personal Care', 'Home', 'Debt', 'Health', 'Transport', 'Education', 'Entertainment', 'Other'] as const

@@ -18,6 +18,7 @@ import { marketItemsTotal, spendBy } from '../domain/market'
 import { QuickAddPanel } from './QuickAddPanel'
 import { SelectionCard } from './SelectionCard'
 import { foodBudgetForMonth, foodSpentPrimary, withFoodSpent, withFoodBudget, sumMarket, type FinanceDataLike } from '@/lib/food-budget'
+import { financeYear, updateFinanceYear } from '@/lib/finance-years'
 import {
   Plus,
   Trash2,
@@ -118,14 +119,17 @@ export function MarketLog() {
     ).then(setMonthLogs)
   }, [monthWeeks, log]) // re-fetch when current log changes
 
+  // The viewed year's budget, or null when Finances has no budget for that year.
+  const yearBudget = useMemo(() => financeYear(finances, viewYear), [finances, viewYear])
+
   // Live sync: the Finances Food "spent" for the viewed month = the month's market total.
   useEffect(() => {
-    if (viewYear !== finances.year) return
+    if (!yearBudget) return
     const total = sumMarket(monthLogs)
-    if (Math.round(foodSpentPrimary(finances, viewMonth)) !== Math.round(total)) {
-      setFinances(prev => withFoodSpent(prev, viewMonth, total))
+    if (Math.round(foodSpentPrimary(yearBudget, viewMonth)) !== Math.round(total)) {
+      setFinances(prev => updateFinanceYear(prev, viewYear, view => withFoodSpent(view, viewMonth, total)))
     }
-  }, [monthLogs, viewMonth, viewYear, finances, setFinances])
+  }, [monthLogs, viewMonth, viewYear, yearBudget, setFinances])
 
   // One-time backfill: reconcile every month of the finance year from existing market data.
   useEffect(() => {
@@ -174,7 +178,7 @@ export function MarketLog() {
   const weeklyTotal = useMemo(() => marketItemsTotal(log.items), [log.items])
   const monthlyTotal = useMemo(() => sumMarket(monthLogs), [monthLogs])
   // Budget shown = the Finances Food budget for this month (falls back to the legacy market budget).
-  const foodBudget = foodBudgetForMonth(finances, viewMonth) || budget
+  const foodBudget = (yearBudget ? foodBudgetForMonth(yearBudget, viewMonth) : 0) || budget
   const byStore = useMemo(() => spendBy(log.items, item => item.store), [log.items])
   const byCategory = useMemo(() => spendBy(log.items, item => item.category), [log.items])
 
@@ -310,7 +314,7 @@ export function MarketLog() {
             label="Food budget (COP)"
             onCommit={value => {
               if (value === undefined) return
-              setFinances(prev => withFoodBudget(prev, viewMonth, value))
+              setFinances(prev => updateFinanceYear(prev, viewYear, view => withFoodBudget(view, viewMonth, value)))
               setBudget(() => value || 646000)
             }}
             className="mt-1.5 justify-start font-mono text-2xl font-medium leading-none tabular-nums text-foreground"

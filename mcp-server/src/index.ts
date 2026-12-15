@@ -2287,7 +2287,7 @@ interface McpDailyNutrition { date: string; meals: McpMealEntry[]; waterLiters: 
 interface McpGroceryItem { id: string; name: string; price: number; quantity: number; store: string; category: string }
 interface McpWeeklyMarketLog { weekStart: string; items: McpGroceryItem[] }
 interface McpFinanceItem { id: string; name: string; type: string; category?: string; months: number[]; paid?: boolean[]; paidAmounts?: number[]; receivedAmounts?: (number | null)[] }
-interface McpFinanceData { year: number; items: McpFinanceItem[] }
+interface McpFinanceData { year: number; items: McpFinanceItem[]; years?: Record<string, { items: McpFinanceItem[] }> }
 interface McpPantryItem { id: string; name: string; protein: number; calories: number; serving?: string; quantity?: number; category?: string; source?: string; addedAt?: string }
 interface McpMarketListItem { name: string; price: number; quantity: number; store: string; category: string; timesBought?: number; lastBought?: string; checked?: boolean }
 interface McpMarketList { generatedAt: string; weeksAnalyzed?: number; items: McpMarketListItem[] }
@@ -2414,13 +2414,18 @@ server.tool(
         if (!fin || !Array.isArray(fin.items)) return NO_WRITE;
         const when = new Date(d + "T00:00:00");
         const month = when.getMonth();
-        const monthSpent = await marketMonthTotal(when.getFullYear(), month);
+        // The bill's own budget year: the first year sits at the top level and later years under
+        // `years` (mirrors src/lib/finance-years.ts). A year with no budget is left alone.
+        const year = when.getFullYear();
+        const budget = year === fin.year ? fin : fin.years?.[String(year)];
+        if (!budget || !Array.isArray(budget.items)) return NO_WRITE;
+        const monthSpent = await marketMonthTotal(year, month);
         let food: McpFinanceItem | undefined =
-          fin.items.find(x => x.type === "Expense" && x.category === "Food" && x.name === "Food") ??
-          fin.items.find(x => x.type === "Expense" && x.category === "Food");
+          budget.items.find(x => x.type === "Expense" && x.category === "Food" && x.name === "Food") ??
+          budget.items.find(x => x.type === "Expense" && x.category === "Food");
         if (!food) {
           food = { id: uid("fin"), name: "Food", type: "Expense", category: "Food", months: Array(12).fill(0) as number[], paid: Array(12).fill(false) as boolean[], paidAmounts: Array(12).fill(0) as number[] };
-          fin.items.push(food);
+          budget.items.push(food);
         }
         const months = (Array.isArray(food.months) && food.months.length === 12) ? food.months : (Array(12).fill(0) as number[]);
         const paidAmounts = (Array.isArray(food.paidAmounts) && food.paidAmounts.length === 12) ? food.paidAmounts : (Array(12).fill(0) as number[]);

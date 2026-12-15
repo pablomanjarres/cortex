@@ -14,6 +14,7 @@ import { Select } from '@/components/ui/select'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { CHART_FONT_MONO, ThemedTooltip, axisProps, chartColor, chartColors, cssVar } from '@/lib/chart-theme'
 import { useStore } from '@/lib/store'
+import { budgetYears, financeYear, openingBudgetYear, updateFinanceYear } from '@/lib/finance-years'
 import { OneTimePayments } from './OneTimePayments'
 import { FinanceItemCell } from './FinanceItemCell'
 import { BudgetSummaryRow } from './BudgetSummaryRow'
@@ -22,7 +23,7 @@ import { AccountFeeBudgetRow } from './accounts/AccountFeeBudgetRow'
 import { projectAccountFees, withAccountFeePayment } from './accounts/account-budget'
 import { ACCOUNTS_KEY, EMPTY_ACCOUNTS, type AccountsData } from './accounts/account-model'
 import { BUDGET_GROUPS, budgetItemGroup, budgetItemMatchesMonth, type BudgetGroup } from './budget-view'
-import { FINANCE_CATEGORIES, financeMonth, isPaidFor, settlementFor, withSettlement, type FinanceData, type FinanceItem, type ItemType, type OneTimePayment } from './finance-model'
+import { FINANCE_CATEGORIES, financeMonth, isPaidFor, settlementFor, startFinanceYear, withSettlement, type FinanceData, type FinanceItem, type ItemType, type OneTimePayment } from './finance-model'
 import {
   TrendingUp,
   TrendingDown,
@@ -123,14 +124,34 @@ function CurrencyCell({ value, onChange, label, className }: { value: number; on
 // ── Component ────────────────────────────────────────────────────────────────
 
 export function FinanceBudget() {
-  const currentMonth = new Date().getMonth()
-  const [storedData, updateData] = useStore<FinanceData>('cortex-finances', DEFAULT_DATA)
+  const today = new Date()
+  const currentMonth = today.getMonth()
+  const currentYear = today.getFullYear()
+  const [store, updateStore] = useStore<FinanceData>('cortex-finances', DEFAULT_DATA)
+  const years = useMemo(() => budgetYears(store), [store])
+  const [pickedYear, setPickedYear] = useState<number | null>(null)
+  const year = pickedYear !== null && years.includes(pickedYear) ? pickedYear : openingBudgetYear(years, currentYear)
+  const storedData = useMemo(() => financeYear(store, year) ?? store, [store, year])
+  // Every change below edits the shown year only; dated payments stay shared by all years.
+  const updateData = (change: (prev: FinanceData) => FinanceData) =>
+    updateStore((prev) => updateFinanceYear(prev, year, change))
+  // Next year can be started once it is at most a year away.
+  const nextYear = Math.max(...years) + 1
+  const canStartNextYear = nextYear <= currentYear + 1
   const [accounts] = useStore<AccountsData>(ACCOUNTS_KEY, EMPTY_ACCOUNTS)
   const [viewMode, updateViewMode] = useStore<'month' | 'all'>('cortex-finance-budget-view', 'month')
   const feeRows = useMemo(() => projectAccountFees(accounts.accounts, storedData.year, storedData.accountFeePayments), [accounts, storedData.year, storedData.accountFeePayments])
   const feeById = useMemo(() => new Map(feeRows.map((row) => [row.id, row])), [feeRows])
   const data = useMemo(() => ({ ...storedData, items: [...storedData.items, ...feeRows] }), [storedData, feeRows])
   const [selectedMonth, setSelectedMonth] = useState(() => currentMonth)
+  const openYear = (next: number) => {
+    setPickedYear(next)
+    setSelectedMonth(next === currentYear ? currentMonth : 0)
+  }
+  const startNextYear = () => {
+    updateStore((prev) => startFinanceYear(prev, nextYear))
+    openYear(nextYear)
+  }
   const [filterType, setFilterType] = useState<BudgetGroup | null>(null)
   const [columnOverride, setColumnOverride] = useState<{ mode: string; compact: boolean } | null>(null)
   const compact = columnOverride?.mode === viewMode ? columnOverride.compact : viewMode !== 'all' || window.innerWidth < 768
@@ -240,9 +261,21 @@ export function FinanceBudget() {
     <PageShell>
       {/* Month selector + hide toggle */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <SegmentedControl label="Budget visibility" value={viewMode === 'all' ? 'all' : 'month'}
-          options={[{ value: 'month', label: 'Month focus' }, { value: 'all', label: 'Manage all' }]}
-          onChange={updateViewMode} />
+        <div className="flex flex-wrap items-center gap-2">
+          {years.length > 1 && (
+            <SegmentedControl label="Budget year" value={String(year)}
+              options={years.map((option) => ({ value: String(option), label: option }))}
+              onChange={(value) => openYear(Number(value))} />
+          )}
+          {canStartNextYear && (
+            <Button variant="outline" size="sm" onClick={startNextYear} title={`Copy December's costs into every month of ${nextYear}`}>
+              <Plus />Start {nextYear}
+            </Button>
+          )}
+          <SegmentedControl label="Budget visibility" value={viewMode === 'all' ? 'all' : 'month'}
+            options={[{ value: 'month', label: 'Month focus' }, { value: 'all', label: 'Manage all' }]}
+            onChange={updateViewMode} />
+        </div>
         <p className="text-xs text-muted-foreground">{viewMode === 'all' ? 'Every item, including inactive months' : `Items tracked in ${MONTHS[selectedMonth]} ${data.year}`}</p>
       </div>
       <div className="flex items-center gap-3">
@@ -262,7 +295,7 @@ export function FinanceBudget() {
               {MONTHS.map((m, i) => (
                 <TabsTrigger key={m} value={i}>
                   {m}
-                  {i === currentMonth && (
+                  {i === currentMonth && year === currentYear && (
                     <>
                       <span aria-hidden className="size-1 shrink-0 rounded-full bg-accent" />
                       <span className="sr-only">current month</span>
