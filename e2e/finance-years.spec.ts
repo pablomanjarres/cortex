@@ -32,7 +32,10 @@ test('next year starts from December and keeps its own amounts', async ({ page }
   await expect(page.getByRole('textbox', { name: 'Jan amount for Food' })).toHaveValue('$600.000')
   await expect(page.getByRole('textbox', { name: 'Jan amount for Adobe CC' })).toHaveCount(0)
 
-  await page.getByRole('textbox', { name: 'Feb amount for Food' }).fill('550000')
+  const february = page.getByRole('textbox', { name: 'Feb amount for Food' })
+  await february.focus()
+  await expect(february).toHaveValue('600000')
+  await february.fill('550000')
   await expect.poll(() => finances().years?.['2027']?.items.find((item) => item.id === 'food')?.months[1]).toBe(550000)
   expect(finances().items.find((item) => item.id === 'food')?.months[1]).toBe(500000)
 
