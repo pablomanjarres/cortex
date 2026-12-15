@@ -6,7 +6,7 @@ import { EmptyState } from '@/components/shared/EmptyState'
 import { Chip } from '@/components/ui/chip'
 import { ThemedTooltip, axisProps, chartColors, cssVar, gridProps } from '@/lib/chart-theme'
 import { readStore } from '@/lib/store'
-import { getLastNDays, localDate } from '@/lib/date-utils'
+import { getLastNDays, getWeekDates, localDate } from '@/lib/date-utils'
 import type { WorkoutDay, WorkoutSession, BodyStats, DailyNutrition } from '@/types/gym'
 import { PROTEIN_TARGET, CALORIE_TARGET, WATER_TARGET } from '@/types/gym'
 import { WEEKLY_SESSION_TARGET, completedSets, formatVolumeK, normalizeSessions, sessionStats, workoutTypeIndex } from '../domain/workout-sessions'
@@ -161,12 +161,10 @@ export function Analytics({ bodyStats }: AnalyticsProps) {
   // against session date strings (avoids the UTC-midnight parse of new Date(s)).
   const weeklyStreak = useMemo(() => {
     let streak = 0
-    const monday = new Date()
-    monday.setHours(0, 0, 0, 0)
-    monday.setDate(monday.getDate() - (monday.getDay() + 6) % 7) // this week's Monday
+    const thisWeek = new Date(`${getWeekDates(localDate())[0]}T00:00:00`)
     for (let w = 0; w < 12; w++) {
-      const weekStart = new Date(monday)
-      weekStart.setDate(monday.getDate() - w * 7)
+      const weekStart = new Date(thisWeek)
+      weekStart.setDate(thisWeek.getDate() - w * 7)
       const weekEnd = new Date(weekStart)
       weekEnd.setDate(weekStart.getDate() + 7)
       const startStr = localDate(weekStart)
