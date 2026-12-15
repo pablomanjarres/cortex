@@ -71,7 +71,7 @@ test('homeCalendarState treats empty range reads as ambiguous until the backend 
   assert.equal(homeCalendarState(false, null, [], 'http'), 'ambiguous')
 })
 
-test('schedule fact describes the Monday-to-Sunday range actually queried', async () => {
+test('schedule fact describes the week range actually queried', async () => {
   const { calendarDetailForState } = await loadUtils()
   assert.equal(calendarDetailForState('ready'), 'Events this week')
   assert.equal(calendarDetailForState('loading'), 'Loading this week')
