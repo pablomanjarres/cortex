@@ -162,14 +162,16 @@ function markedEvents(events: unknown, calendar: string, kind: MarkerKind, id: s
   return [...found.values()]
 }
 
+// A class day (0 = Monday … 6 = Sunday) for a weekday as Date.getDay() counts it.
+export const classDayOf = (jsDay: number): number => (jsDay + 6) % 7
+
 // First calendar date on/after termStart whose weekday is one of `days`.
 function firstClassDate(termStart: string, days: number[]): string {
   const start = new Date(termStart + 'T00:00:00')
   for (let i = 0; i < 7; i++) {
     const d = new Date(start)
     d.setDate(start.getDate() + i)
-    const monIdx = (d.getDay() + 6) % 7 // JS 0=Sun → our 0=Mon
-    if (days.includes(monIdx)) return localDate(d)
+    if (days.includes(classDayOf(d.getDay()))) return localDate(d)
   }
   return termStart
 }
@@ -185,7 +187,7 @@ export function classSkipDates(cls: Pick<ClassLike, 'days' | 'termStart' | 'term
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < cls.termStart || date > cls.termEnd) continue
     const day = new Date(`${date}T00:00:00`)
     if (localDate(day) !== date) continue // e.g. 2027-02-30
-    if (cls.days.includes((day.getDay() + 6) % 7)) meetings.add(date)
+    if (cls.days.includes(classDayOf(day.getDay()))) meetings.add(date)
   }
   return [...meetings].sort()
 }
