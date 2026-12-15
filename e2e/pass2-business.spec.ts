@@ -14,7 +14,8 @@ const finances = {
 for (const hidden of [false, true]) {
   test(`budget totals follow the compact columns${hidden ? ' and conceal income' : ''}`, async ({ page }) => {
     await page.clock.setFixedTime(new Date('2026-10-01T15:00:00Z'))
-    await mockStores(page, { 'cortex-finances': finances, 'cortex-finance-hide-income': hidden })
+    // The whole-year view: the month view starts compact, with nothing to toggle down from.
+    await mockStores(page, { 'cortex-finances': finances, 'cortex-finance-hide-income': hidden, 'cortex-finance-budget-view': 'all' })
     await page.goto('/#/finance')
     const table = page.getByRole('table')
     const row = (label: string) => table.getByRole('row').filter({ has: page.getByRole('cell', { name: label, exact: true }) })
