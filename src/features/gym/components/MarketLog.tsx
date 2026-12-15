@@ -12,8 +12,8 @@ import { Button } from '@/components/ui/button'
 import { Chip } from '@/components/ui/chip'
 import { Checkbox } from '@/components/ui/checkbox'
 import { useStore, readStore, writeStore } from '@/lib/store'
-import { localDate, getWeekDates } from '@/lib/date-utils'
-import { MONTHS, marketWeekLabel, relativeMarketDate, weeksInMonth } from '../domain/market-dates'
+import { localDate } from '@/lib/date-utils'
+import { MONTHS, marketWeekLabel, marketWeekStart, relativeMarketDate, weeksInMonth } from '../domain/market-dates'
 import { marketItemsTotal, spendBy } from '../domain/market'
 import { QuickAddPanel } from './QuickAddPanel'
 import { SelectionCard } from './SelectionCard'
@@ -83,7 +83,7 @@ function SpendBreakdown({ title, rows, total, delay }: { title: string; rows: [s
 export function MarketLog() {
   const reduceMotion = useReducedMotion()
   const today = localDate()
-  const todayWeekStart = getWeekDates(today)[0]
+  const todayWeekStart = marketWeekStart(today)
 
   // Current view state
   const [viewYear, setViewYear] = useState(() => Number(today.slice(0, 4)))

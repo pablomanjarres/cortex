@@ -16,13 +16,21 @@ export function relativeMarketDate(iso: string, today: string): string {
   return `${d.getDate()} ${MONTHS[d.getMonth()]}`
 }
 
+// Market logs are stored under the Monday of their week (`cortex-market-<monday>`),
+// so a market week runs Monday through Sunday whatever day the app's week starts on.
+const mondayOf = (date: Date): Date =>
+  new Date(date.getFullYear(), date.getMonth(), date.getDate() - ((date.getDay() + 6) % 7))
+
+/** Monday (YYYY-MM-DD) of the market week holding the date: the key its log is stored under. */
+export function marketWeekStart(isoDate: string): string {
+  return localDate(mondayOf(new Date(isoDate + 'T00:00:00')))
+}
+
 /** Monday dates of every week that overlaps the given month. */
 export function weeksInMonth(year: number, month: number): string[] {
   const weeks: string[] = []
-  const d = new Date(year, month, 1)
-  // Go to the Monday of the week containing the 1st
-  const day = d.getDay()
-  d.setDate(d.getDate() - ((day + 6) % 7))
+  // Start at the Monday of the week containing the 1st
+  const d = mondayOf(new Date(year, month, 1))
   while (true) {
     const weekStart = localDate(d)
     // Include this week if any day falls in our target month
