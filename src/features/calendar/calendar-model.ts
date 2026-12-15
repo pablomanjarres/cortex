@@ -1,3 +1,5 @@
+import { getWeekDates } from '@/lib/date-utils'
+
 export interface CalendarEventLike {
   id?: string
   title: string
@@ -17,14 +19,7 @@ export const formatLocalDate = (date: Date): string =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 
 export function weekDates(anchor: Date): string[] {
-  const monday = new Date(anchor)
-  monday.setHours(0, 0, 0, 0)
-  monday.setDate(anchor.getDate() - ((anchor.getDay() + 6) % 7))
-  return Array.from({ length: 7 }, (_, index) => {
-    const date = new Date(monday)
-    date.setDate(monday.getDate() + index)
-    return formatLocalDate(date)
-  })
+  return getWeekDates(formatLocalDate(anchor))
 }
 
 export function addDays(date: string, days: number): string {
