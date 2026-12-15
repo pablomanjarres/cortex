@@ -18,17 +18,17 @@ const assignment = (overrides: Partial<Assignment>): Assignment => ({
   ...overrides,
 })
 
-test('weekDates returns the local Monday through Sunday around the anchor', async () => {
+test('weekDates returns the local Sunday through Saturday around the anchor', async () => {
   const { weekDates } = await loadModel()
 
   assert.deepEqual(weekDates(new Date('2026-09-17T15:30:00-05:00')), [
+    '2026-09-13',
     '2026-09-14',
     '2026-09-15',
     '2026-09-16',
     '2026-09-17',
     '2026-09-18',
     '2026-09-19',
-    '2026-09-20',
   ])
 })
 

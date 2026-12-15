@@ -30,7 +30,13 @@ test('student overview counts only active open work and leads with overdue work'
     overdueCount: result.overdueCount,
     priorityId: result.priorityAssignment?.id,
     deadlineQueueIds: result.deadlineQueue?.map((item) => item.id),
-  }, { courseCount: 1, openCount: 3, dueThisWeek: 2, overdueCount: 1, priorityId: 'overdue', deadlineQueueIds: ['overdue', 'sunday'] })
+  }, { courseCount: 1, openCount: 3, dueThisWeek: 1, overdueCount: 1, priorityId: 'overdue', deadlineQueueIds: ['overdue', 'sunday'] })
+})
+
+test('work due on Sunday belongs to the week that Sunday opens', () => {
+  const sunday = [assignment('sunday', 'active', '2026-09-20')]
+  assert.equal(overview.studentOverview?.(courses, sunday, 'Fall', '2026-09-19')?.dueThisWeek, 0)
+  assert.equal(overview.studentOverview?.(courses, sunday, 'Fall', '2026-09-20')?.dueThisWeek, 1)
 })
 
 test('student overview leaves an empty semester genuinely empty', () => {

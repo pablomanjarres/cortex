@@ -22,9 +22,9 @@ const render = (draft: Partial<HabitEditDraft>) => {
 const pressedDays = (markup: string) =>
   [...markup.matchAll(/aria-pressed="(true|false)"[^>]*aria-label="([A-Za-z]+day)"/g)].map(([, pressed, day]) => `${day} ${pressed}`)
 
-test('a weekly habit that is not daily offers its weekdays, Monday first, with the planned ones pressed', () => {
+test('a weekly habit that is not daily offers its weekdays, Sunday first, with the planned ones pressed', () => {
   assert.deepEqual(pressedDays(render({ weekdays: [1, 3, 5] })), [
-    'Monday true', 'Tuesday false', 'Wednesday true', 'Thursday false', 'Friday true', 'Saturday false', 'Sunday false',
+    'Sunday false', 'Monday true', 'Tuesday false', 'Wednesday true', 'Thursday false', 'Friday true', 'Saturday false',
   ])
 })
 
