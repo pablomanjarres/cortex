@@ -20,16 +20,34 @@ export function getLastNDays(n: number, from?: string): string[] {
   return days
 }
 
-/** Get Mon-Sun dates for the week containing the given date */
+// The week has one owner. Every screen that shows or scores a week reads its
+// first day, its order and its dates from here.
+
+/** The weekday a week starts on, as Date.getDay() counts it: Sunday. */
+const WEEK_START_DAY = 0
+
+/** Date.getDay() numbers in week order, the week's first day first. */
+export const WEEK_DAYS: number[] = Array.from({ length: 7 }, (_, i) => (WEEK_START_DAY + i) % 7)
+
+const SHORT_DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+
+/** Short weekday names in week order, e.g. for the columns of a week grid. */
+export const WEEK_DAY_LABELS: string[] = WEEK_DAYS.map((day) => SHORT_DAY_NAMES[day])
+
+/** A date's place in its week, 0 being the week's first day. */
+export function weekdayIndex(date: Date = new Date()): number {
+  return WEEK_DAYS.indexOf(date.getDay())
+}
+
+/** The seven dates of the week containing the given date, Sunday through Saturday. */
 export function getWeekDates(isoDate: string): string[] {
   const d = new Date(isoDate + 'T00:00:00')
-  const day = d.getDay()
-  const monday = new Date(d)
-  monday.setDate(d.getDate() - ((day + 6) % 7))
+  const start = new Date(d)
+  start.setDate(d.getDate() - weekdayIndex(d))
   const dates: string[] = []
   for (let i = 0; i < 7; i++) {
-    const wd = new Date(monday)
-    wd.setDate(monday.getDate() + i)
+    const wd = new Date(start)
+    wd.setDate(start.getDate() + i)
     dates.push(localDate(wd))
   }
   return dates
@@ -42,6 +60,14 @@ export function getWeekLabel(startDate: string): string {
   end.setDate(start.getDate() + 6)
   const fmt = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
   return `${fmt(start)} – ${fmt(end)}`
+}
+
+/**
+ * Id of the week containing the given date, e.g. "2026-W12": the ISO week most
+ * of its days fall in. Weekly records are stored under this id.
+ */
+export function getWeekId(isoDate: string): string {
+  return getISOWeek(getWeekDates(isoDate)[3])
 }
 
 /** ISO week ID, e.g. "2026-W12" */
