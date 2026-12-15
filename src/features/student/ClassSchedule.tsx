@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Chip } from '@/components/ui/chip'
 import { DateListInput } from '@/components/shared/DateListInput'
 import { classSkipDates, syncClassToCalendar } from '@/lib/calendar-sync'
+import { WEEK_DAYS } from '@/lib/date-utils'
 import { Plus, X, Pencil, Check, Clock, MapPin, CalendarOff } from 'lucide-react'
 
 // A recurring weekly class. Saved in the `cortex-classes` store and pushed to the
@@ -24,7 +25,10 @@ export interface ClassMeeting {
   skipDates?: string[] // "YYYY-MM-DD" days with no class, e.g. public holidays
 }
 
+// A class's days are stored counting from Monday, 0 through 6.
 const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+// Those stored days in the order the app shows a week.
+const CLASS_DAYS = WEEK_DAYS.map((day) => (day + 6) % 7)
 const DEFAULT_TERM_START = '2026-07-15'
 const DEFAULT_TERM_END = '2026-11-28'
 
@@ -158,9 +162,9 @@ export function ClassSchedule({ courses }: Props) {
           ))}
         </Select>
         <div className="flex items-center gap-1">
-          {DAY_LABELS.map((lbl, i) => (
+          {CLASS_DAYS.map((i) => (
             <Button
-              key={lbl}
+              key={i}
               type="button"
               variant={draft.days.includes(i) ? 'accent-outline' : 'secondary'}
               size="sm"
@@ -168,7 +172,7 @@ export function ClassSchedule({ courses }: Props) {
               aria-pressed={draft.days.includes(i)}
               className="w-9 px-0 font-mono"
             >
-              {lbl.slice(0, 2)}
+              {DAY_LABELS[i].slice(0, 2)}
             </Button>
           ))}
         </div>
@@ -232,8 +236,8 @@ export function ClassSchedule({ courses }: Props) {
                 <div className="flex items-center gap-2">
                   <span className="truncate text-sm font-medium text-foreground">{c.courseName}</span>
                   <span className="flex gap-0.5">
-                    {c.days.map((d) => (
-                      <Chip key={d} size="sm">{DAY_LABELS[d]?.slice(0, 2)}</Chip>
+                    {CLASS_DAYS.filter((d) => c.days.includes(d)).map((d) => (
+                      <Chip key={d} size="sm">{DAY_LABELS[d].slice(0, 2)}</Chip>
                     ))}
                   </span>
                 </div>
