@@ -29,11 +29,12 @@ test('archive keeps the habit and history, removes it from active tracking, and 
 })
 
 test('weekly audit excludes held habits and their old completions', async ({ page }) => {
-  await page.clock.setFixedTime(new Date('2026-09-21T15:00:00Z'))
+  // A Sunday: the day a new week opens, when the audit of the week before is written.
+  await page.clock.setFixedTime(new Date('2026-09-20T15:00:00Z'))
   const history = Object.fromEntries(
-    ['14', '15', '16', '17', '18', '19', '20'].map((day) => [
+    ['13', '14', '15', '16', '17', '18', '19'].map((day) => [
       `2026-09-${day}`,
-      { held: true, ...(day === '14' ? { active: true } : {}) },
+      { held: true, ...(day === '13' ? { active: true } : {}) },
     ]),
   )
   const backend = await mockStores(page, {
@@ -92,10 +93,12 @@ test('all seven habit days stay inside a 320-pixel phone card', async ({ page })
   await page.goto('/#/habits')
   const card = page.locator('.surface.rounded-xl.p-4').filter({ hasText: 'Swimming' }).first()
   const cardBox = await card.boundingBox()
-  const sundayBox = await page.getByRole('button', { name: 'Swimming — Sun' }).boundingBox()
+  const days = card.getByRole('button', { name: /^Swimming — / })
+  await expect(days).toHaveCount(7)
+  const lastDayBox = await days.last().boundingBox()
   expect(cardBox).not.toBeNull()
-  expect(sundayBox).not.toBeNull()
-  expect(sundayBox!.x + sundayBox!.width).toBeLessThanOrEqual(cardBox!.x + cardBox!.width - 1)
+  expect(lastDayBox).not.toBeNull()
+  expect(lastDayBox!.x + lastDayBox!.width).toBeLessThanOrEqual(cardBox!.x + cardBox!.width - 1)
 })
 
 test('a stale client displays the server-confirmed habit completion', async ({ page }) => {
