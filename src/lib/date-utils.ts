@@ -71,7 +71,7 @@ export function getWeekId(isoDate: string): string {
 }
 
 /** ISO week ID, e.g. "2026-W12" */
-export function getISOWeek(isoDate: string): string {
+function getISOWeek(isoDate: string): string {
   const d = new Date(isoDate + 'T00:00:00')
   d.setHours(0, 0, 0, 0)
   d.setDate(d.getDate() + 3 - ((d.getDay() + 6) % 7))

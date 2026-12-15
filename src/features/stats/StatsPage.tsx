@@ -10,7 +10,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ThemedTooltip, axisProps, chartColors, cssVar } from '@/lib/chart-theme'
 import { cn } from '@/lib/utils'
 import { useStore, readStore } from '@/lib/store'
-import { WEEK_DAY_LABELS, localDate, getISOWeek, getWeekDates, getWeekLabel, formatMinutes } from '@/lib/date-utils'
+import { WEEK_DAY_LABELS, localDate, getWeekDates, getWeekId, getWeekLabel, formatMinutes } from '@/lib/date-utils'
 import { useDailyHabits } from '@/lib/use-daily-habits'
 import { isActiveHabit, type Habit } from '@/lib/habits'
 import { weeklyHabitScore } from '@/features/habits/habit-progress'
@@ -119,7 +119,7 @@ export function StatsPage() {
 
   // --- Week View Data -------------------------------------
   const weekDates = useMemo(() => getWeekDates(selectedDate), [selectedDate])
-  const weekId = useMemo(() => getISOWeek(weekDates[0]), [weekDates])
+  const weekId = useMemo(() => getWeekId(weekDates[0]), [weekDates])
 
   const [weekSessions, setWeekSessions] = useState<{ date: string; sessions: number; minutes: number }[]>([])
   const [weekGtm, setWeekGtm] = useState<GtmDailyLog[]>([])
