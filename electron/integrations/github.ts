@@ -143,7 +143,11 @@ export async function getGitHubStats(token: string): Promise<GitHubStats> {
   }
 
   const commitsToday = commitTimeline[commitTimeline.length - 1]?.commits ?? 0
-  const commitsWeek = commitTimeline.slice(-7).reduce((sum, d) => sum + d.commits, 0)
+  // Since the week started, like the merged-PR count, not a rolling seven days.
+  const thisWeekStart = localDate(weekStart(now))
+  const commitsWeek = commitTimeline
+    .filter((d) => d.date >= thisWeekStart)
+    .reduce((sum, d) => sum + d.commits, 0)
 
   // Streak — consecutive days with contributions, ending today
   let streak = 0
