@@ -56,8 +56,13 @@ final class WebSession: NSObject {
         webView.load(URLRequest(url: server))
     }
 
+    /// Reloads the page the user is on, or the start page if none loaded yet.
+    private func reloadCurrentPage() {
+        if hasLoaded, webView.url != nil { phase = .loading; webView.reload() } else { load() }
+    }
+
     @objc private func pulledToRefresh() {
-        if hasLoaded { phase = .loading; webView.reload() } else { load() }
+        reloadCurrentPage()
     }
 
     /// Follows the page's theme-color meta tag, which tracks its light or dark theme.
@@ -113,8 +118,10 @@ extension WebSession: WKNavigationDelegate {
         fail(error)
     }
 
+    /// iOS ends the page's process under memory pressure, often while the app
+    /// is in the background. Reload where the user was instead of the start page.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        load()
+        reloadCurrentPage()
     }
 
     private func fail(_ error: Error) {
