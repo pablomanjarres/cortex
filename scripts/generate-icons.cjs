@@ -7,6 +7,7 @@ const ROOT = path.join(__dirname, '..');
 const BUILD = path.join(ROOT, 'build');
 const ICONSET = path.join(BUILD, 'icon.iconset');
 const WEB = path.join(ROOT, 'public', 'icons');
+const IOS = path.join(ROOT, 'ios', 'Cortex', 'Assets.xcassets', 'AppIcon.appiconset');
 const BRAND_TEAL = '#246B5B';
 const mark = fs.readFileSync(path.join(ROOT, 'public', 'brand', 'mark.svg'), 'utf8');
 const [markWidth, markHeight] = mark.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/).slice(1).map(Number);
@@ -54,7 +55,7 @@ function save(canvas, file) {
 }
 
 async function generate() {
-  for (const dir of [BUILD, ICONSET, WEB]) fs.mkdirSync(dir, { recursive: true });
+  for (const dir of [BUILD, ICONSET, WEB, IOS]) fs.mkdirSync(dir, { recursive: true });
   const white = await loadImage(Buffer.from(renderMark.replaceAll('currentColor', '#FFFFFF')));
   const black = await loadImage(Buffer.from(renderMark.replaceAll('currentColor', '#000000')));
   for (const size of [16, 32, 64, 128, 256, 512, 1024]) {
@@ -74,6 +75,8 @@ async function generate() {
   for (const size of [192, 512]) save(appIcon(size, white), path.join(WEB, `icon-${size}.png`));
   save(appIcon(180, white, { apple: true }), path.join(WEB, 'apple-touch-icon.png'));
   save(appIcon(512, white, { maskable: true }), path.join(WEB, 'icon-maskable-512.png'));
+  // iOS rounds the corners itself, so the iPhone icon is a full-bleed square.
+  save(appIcon(1024, white, { apple: true }), path.join(IOS, 'AppIcon.png'));
   const width = 64 * .66;
   const height = width * markHeight / markWidth;
   const x = (64 - width) / 2;
