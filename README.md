@@ -46,6 +46,8 @@ The [Project time API](docs/work-hours-api.md) supports timer ownership and PR a
 
 [Phone gym setup](docs/gym-phone.md) covers HTTPS access, workout recovery, screen control, and rest notifications.
 
+[Cortex on iPhone](docs/iphone-app.md) covers installing the iPhone app with a free Apple ID.
+
 ## Brand assets
 
 The original abstract symbol, custom lettering, and combined logo live in [public/brand](public/brand). Run `npm run brand:generate` to rebuild the app, tray, favicon, and PWA icons from the symbol SVG.
