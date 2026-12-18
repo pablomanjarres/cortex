@@ -1,0 +1,7 @@
+// Unit tests, hosted in the Cortex app.
+
+PRODUCT_NAME = CortexTests
+PRODUCT_BUNDLE_IDENTIFIER = com.pablo.cortex.mobile.tests
+GENERATE_INFOPLIST_FILE = YES
+TEST_HOST = $(BUILT_PRODUCTS_DIR)/Cortex.app/Cortex
+BUNDLE_LOADER = $(TEST_HOST)

@@ -64,3 +64,6 @@ tasks/
 tmp/
 temp/
 *.tmp
+
+# Xcode per-user state
+xcuserdata/
