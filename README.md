@@ -48,6 +48,8 @@ The [Project time API](docs/work-hours-api.md) supports timer ownership and PR a
 
 [Cortex on iPhone](docs/iphone-app.md) covers installing the iPhone app with a free Apple ID.
 
+[Cortex on Windows](docs/windows-desktop.md) covers a Windows copy that works while the Mac is off and syncs when it's back.
+
 ## Brand assets
 
 The original abstract symbol, custom lettering, and combined logo live in [public/brand](public/brand). Run `npm run brand:generate` to rebuild the app, tray, favicon, and PWA icons from the symbol SVG.
