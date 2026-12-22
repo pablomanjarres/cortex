@@ -37,7 +37,7 @@ test('Windows reads encrypted events on first launch and offline, without Apple 
       assert.ok(opts.signal instanceof AbortSignal)
       const u = new URL(url)
       assert.equal(u.pathname, '/api/calendar/events')
-      // A year view needs whole years, and Eightfold plans 24 months ahead.
+      // A year view needs whole years, and the Obsidian calendar plans 24 months ahead.
       assert.equal(u.searchParams.get('start'), (date.getFullYear() - 1) + '-01-01')
       assert.equal(u.searchParams.get('end'), (date.getFullYear() + 3) + '-01-01')
       return Response.json(events)
