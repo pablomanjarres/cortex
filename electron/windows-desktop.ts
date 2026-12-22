@@ -14,7 +14,9 @@ let lastFull = 0
 let lastCalendar = 0
 let savedCheckpoint = ''
 /** Copies picked in the tray, waiting for the next pass that reaches the other computer. */
-let choices: Record<string, Choice> = {}
+const choices: Record<string, Choice> = {}
+/** Media that could not be copied. Tried again on full passes. */
+const failedMedia = new Set<string>()
 
 const recordName = (key: string) => key.replace(/^cortex-/, '').replaceAll('-', ' ')
 
@@ -57,7 +59,7 @@ export async function startWindowsDesktop(store: DesktopStore, open: () => void)
     savedCheckpoint = text
   }
 
-  const sync = async (force = false) => {
+  const sync = async (force = false, withMedia = true) => {
     if (!peer || running) return
     running = true
     let conflicts: string[] = []
@@ -72,18 +74,23 @@ export async function startWindowsDesktop(store: DesktopStore, open: () => void)
           console.warn('[Cortex] Calendar refresh unavailable. Keeping the saved copy.')
         })
       }
-      const full = force || now - lastFull > FULL_EVERY
+      const picked = { ...choices }
+      const full = force || Object.keys(picked).length > 0 || now - lastFull > FULL_EVERY
+      if (full) failedMedia.clear()
       const media = await peerMedia(origin)
-      const picked = choices
-      choices = {}
-      await syncRecords(origin, store.records, state, { full, choices: picked, older: !media })
+      await syncRecords(origin, store.records, state, { full, choices: picked, older: !media }).catch(async (error: unknown) => {
+        // Keep what was agreed before the cut. The first download only counts once it is complete.
+        if (fs.existsSync(checkpoint)) await saveState(state)
+        throw error
+      })
+      for (const [key, choice] of Object.entries(picked)) if (choices[key] === choice) delete choices[key]
       if (full) lastFull = now
       conflicts = state.conflicts
       await saveState(state)
-      if (media) await syncMedia(origin, media, store.media, state).finally(() => saveState(state))
-      const synced = 'Synced at ' + new Date().toLocaleTimeString()
+      if (media && withMedia) await syncMedia(origin, media, store.media, state, failedMedia).finally(() => saveState(state))
+      const synced = 'Synced at ' + new Date().toLocaleTimeString() + (failedMedia.size ? `. Files not copied: ${failedMedia.size}` : '')
       menu(conflicts.length ? `${conflicts.length} changed on both computers`
-        : media ? synced : synced + '. Update Cortex on the other computer to sync the rest', conflicts)
+        : media ? synced : synced + '. Update Cortex on both computers to sync the rest', conflicts)
     } catch (error) {
       // The other computer can go away mid-sync. Local records stay usable either way.
       console.warn('[Cortex] Desktop sync stopped:', error)
@@ -97,8 +104,9 @@ export async function startWindowsDesktop(store: DesktopStore, open: () => void)
   if (!peer) return
   // Only initial pairing needs the other device. Never seed defaults over an incomplete download.
   if (!fs.existsSync(checkpoint)) {
-    await sync()
+    await sync(false, false)
     if (!fs.existsSync(checkpoint)) throw new Error('First sync failed')
-  } else void sync()
+  }
+  void sync()
   setInterval(() => { void sync() }, SYNC_EVERY).unref()
 }
