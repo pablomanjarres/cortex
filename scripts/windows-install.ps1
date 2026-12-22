@@ -12,6 +12,11 @@ $previous = "$app.previous"
 $exe = Join-Path $app 'Cortex.exe'
 $task = 'Cortex Desktop'
 
+# A laptop that falls asleep halfway would be left without a working app.
+# 0x80000001 keeps the system awake until this script ends.
+Add-Type -Namespace Win -Name Power -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint flags);'
+[Win.Power]::SetThreadExecutionState([uint32]2147483649) | Out-Null
+
 function Remove-Folder($path) {
   if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
 }
@@ -92,8 +97,11 @@ if ($replacing) {
   Stop-Cortex
   # The old app may still be in place when the move itself failed.
   if ($swapped -or -not (Test-Path -LiteralPath $exe)) {
-    Remove-Folder $app
+    # Renamed, not deleted: a file that cannot be deleted must not keep the old app away.
+    $failed = "$app.failed-$PID"
+    if (Test-Path -LiteralPath $app) { Move-Folder $app $failed }
     Move-Folder $previous $app
+    try { Remove-Folder $failed } catch { "Left the failed version in $failed" }
   }
   if (Start-Cortex) { 'The previous version is running again.'; exit 1 }
 }
