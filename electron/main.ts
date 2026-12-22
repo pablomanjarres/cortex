@@ -951,7 +951,7 @@ function startWebServer(host = '0.0.0.0') {
     }
 
     if (await handleKnowledgeRequest(req, res, url, remote, knowledgeHttpDeps)) return
-    if (await handleDesktopPeerRequest(req, res, url, { readBody, save: savePeerRecord, listMedia })) return
+    if (await handleDesktopPeerRequest(req, res, url, { readBody, save: savePeerRecord, listMedia, isPaired })) return
 
     // ─── JSON API for data sync (used by browser/iPhone) ──────
     if (url.pathname === '/api/data' && req.method === 'GET') {
@@ -981,14 +981,16 @@ function startWebServer(host = '0.0.0.0') {
       try {
         const values: Record<string, unknown> = {}
         const revs: Record<string, string | null> = {}
+        const recovered: string[] = [] // backups standing in for unreadable files
         for (const key of keys) {
-          const { text, rev } = await readDataFile(key)
+          const { text, rev, recovered: restored } = await readDataFile(key)
           revs[key] = rev
+          if (restored || (text === null && rev !== null)) recovered.push(key)
           if (text === null) { values[key] = null; continue }
           try { values[key] = JSON.parse(text) } catch { values[key] = null }
         }
         res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': getAllowedOrigin(req) })
-        res.end(JSON.stringify({ values, revs }))
+        res.end(JSON.stringify({ values, revs, recovered }))
       } catch { res.writeHead(500); res.end('Read error') }
       return
     }
@@ -1128,6 +1130,11 @@ function startWebServer(host = '0.0.0.0') {
 
     // ─── HTTP API: Electron-only features (for PWA/browser) ───
     const corsHeaders = { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': getAllowedOrigin(req) }
+
+    if (url.pathname === '/api/calendar/access' && req.method === 'GET') {
+      res.writeHead(200, corsHeaders); res.end(JSON.stringify({ writable: !onWindows }))
+      return
+    }
 
     if (url.pathname === '/api/calendar/today' && req.method === 'GET') {
       try {
@@ -1754,7 +1761,7 @@ async function statRev(file: string): Promise<string | null> {
  * Read a store key (async), falling back to .bak / versioned backups when the
  * main file is corrupt. Returns the decrypted JSON text plus the main file's rev.
  */
-async function readDataFile(key: string): Promise<{ text: string | null; rev: string | null }> {
+async function readDataFile(key: string): Promise<{ text: string | null; rev: string | null; recovered?: boolean }> {
   const file = path.join(dataDir, `${key}.json`)
   const rev = await statRev(file)
   if (rev === null) return { text: null, rev: null }
@@ -1771,7 +1778,7 @@ async function readDataFile(key: string): Promise<{ text: string | null; rev: st
         const text = await readAndDecryptAsync(path.join(dir, `${key}.bak.json`))
         JSON.parse(text)
         console.warn(`[Cortex] data read: recovered "${key}" from .bak in ${dir}`)
-        return { text, rev }
+        return { text, rev, recovered: true }
       } catch { /* continue to versioned fallback */ }
       // Fallback 2: latest readable versioned backup
       try {
@@ -1782,7 +1789,7 @@ async function readDataFile(key: string): Promise<{ text: string | null; rev: st
             const text = await readAndDecryptAsync(path.join(versionsDir, v))
             JSON.parse(text)
             console.warn(`[Cortex] data read: recovered "${key}" from version ${v} in ${dir}`)
-            return { text, rev }
+            return { text, rev, recovered: true }
           } catch { /* try next version */ }
         }
       } catch { /* no versions dir */ }
@@ -2059,10 +2066,21 @@ ipcMain.handle('data:write', async (_event, key: string, data: unknown, baseRev?
 
 // A record arriving from the paired desktop, or pulled from it.
 async function savePeerRecord(key: string, data: unknown, baseRev: string | null): Promise<WriteOutcome> {
-  const result = await writeDataKey(key, data, { source: 'peer', baseRev })
+  const write = () => writeDataKey(key, data, { source: 'peer', baseRev })
+  // These services read, change and write their record as one step. Wait for that step.
+  const owner = key === 'cortex-project-time' ? workHoursService : key === FOUNDER_RESEARCH_KEY ? founderResearchService : null
+  const result = owner ? await owner.exclusive(write) : await write()
   // The menu bar shows the work timer from memory.
   if (result.ok && key === 'cortex-project-time') await workHoursService.load().catch(() => { /* shown again on the next command */ })
   return result
+}
+
+/** The installer saves the paired desktop's addresses here. Without them the sync routes stay closed. */
+function isPaired(address: string): boolean {
+  try {
+    const { addresses } = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'desktop-peer.json'), 'utf8')) as { addresses?: unknown }
+    return Array.isArray(addresses) && addresses.includes(address.replace(/^::ffff:/, ''))
+  } catch { return false }
 }
 
 // ── Media storage (images for captures) ────────────────────────────────────
@@ -2292,6 +2310,11 @@ app.on('ready', async () => {
     console.log('[Cortex] Data encryption active')
   }
 
+  try { await workHoursService.restore() } catch (error) {
+    console.error('[Cortex] Could not restore project time:', error)
+    dialog.showErrorBox('Project time unavailable', 'Cortex could not read the saved work timer. Check the app log before tracking more time.')
+  }
+
   if (onWindows) {
     try {
       await startWindowsDesktop({
@@ -2321,11 +2344,6 @@ app.on('ready', async () => {
     cleanupOldDailyFiles()
     autoExportInterval = setInterval(autoExport, 30 * 60 * 1000)
     return
-  }
-
-  try { await workHoursService.restore() } catch (error) {
-    console.error('[Cortex] Could not restore project time:', error)
-    dialog.showErrorBox('Project time unavailable', 'Cortex could not read the saved work timer. Check the app log before tracking more time.')
   }
 
   gymRestAlerts = new GymRestAlerts({

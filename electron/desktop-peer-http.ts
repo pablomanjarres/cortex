@@ -4,6 +4,8 @@
 import type http from 'node:http'
 
 export interface DesktopPeerDeps {
+  /** Whether this address belongs to the desktop the installer paired with this one. */
+  isPaired(address: string): boolean
   readBody(req: http.IncomingMessage, res: http.ServerResponse): Promise<string | null>
   /** Writes any record, managed ones included, only when the revision still matches. */
   save(key: string, data: unknown, baseRev: string | null): Promise<{ ok: boolean; conflict?: boolean }>
@@ -16,8 +18,8 @@ export async function handleDesktopPeerRequest(req: http.IncomingMessage, res: h
     res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
     res.end(JSON.stringify(value))
   }
-  // Desktops never send an Origin. A web page always does, and must not reach managed records.
-  if (req.headers.origin) { json(403, { error: 'Desktop sync is not open to web pages' }); return true }
+  // Managed records are closed to every other device, and to web pages, which send an Origin with a write.
+  if (req.headers.origin || !deps.isPaired(req.socket.remoteAddress ?? '')) { json(403, { error: 'Not the paired desktop' }); return true }
   const route = `${req.method} ${url.pathname}`
   if (route === 'GET /api/desktop-sync/media') { json(200, await deps.listMedia()); return true }
   if (route !== 'POST /api/desktop-sync/record') { json(404, { error: 'Unknown desktop sync route' }); return true }
