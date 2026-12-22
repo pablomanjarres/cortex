@@ -16,6 +16,14 @@ function Remove-Folder($path) {
   if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
 }
 
+# Windows can hold a file for a moment after its app stops.
+function Move-Folder($from, $to) {
+  for ($try = 1; ; $try++) {
+    try { Move-Item -LiteralPath $from $to; return } catch { if ($try -ge 10) { throw } }
+    Start-Sleep -Seconds 1
+  }
+}
+
 function Stop-Cortex {
   for ($try = 0; $try -lt 20; $try++) {
     $running = @(Get-Process -Name Cortex -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe })
@@ -66,20 +74,28 @@ tar.exe -xf $Archive -C $next
 if ($LASTEXITCODE -or -not (Test-Path -LiteralPath (Join-Path $next 'Cortex.exe'))) { throw 'The archive did not unpack' }
 
 $replacing = Test-Path -LiteralPath $exe
+$swapped = $false
 Stop-Cortex
-if ($replacing) {
-  Remove-Folder $previous
-  Move-Item -LiteralPath $app $previous
-}
-Move-Item -LiteralPath $next $app
-Register-Cortex
-if (Start-Cortex) { 'Cortex is running'; exit 0 }
+try {
+  if ($replacing) {
+    Remove-Folder $previous
+    Move-Folder $app $previous
+  }
+  Move-Folder $next $app
+  $swapped = $true
+  Register-Cortex
+  if (Start-Cortex) { 'Cortex is running'; exit 0 }
+  'The new version did not answer.'
+} catch { "The update stopped: $_" }
 
 if ($replacing) {
   Stop-Cortex
-  Remove-Folder $app
-  Move-Item -LiteralPath $previous $app
-  if (Start-Cortex) { 'The new version did not answer. The previous one is running again.'; exit 1 }
+  # The old app may still be in place when the move itself failed.
+  if ($swapped -or -not (Test-Path -LiteralPath $exe)) {
+    Remove-Folder $app
+    Move-Folder $previous $app
+  }
+  if (Start-Cortex) { 'The previous version is running again.'; exit 1 }
 }
 'Cortex did not answer'
 exit 1

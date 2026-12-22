@@ -44,6 +44,14 @@ COPYFILE_DISABLE=1 tar -czf "$WORK/$STAMP.tgz" -C "$BUILD" .
 cp "$ROOT/scripts/windows-install.ps1" "$WORK/$STAMP.ps1"
 scp -q "$WORK/$STAMP.tgz" "$WORK/$STAMP.ps1" "$HOST:"
 
+# This Mac lets only the paired computer write synced records.
+ADDRESSES="$(run "tailscale ip" | tr -d '\r' | awk 'NF { printf "%s\"%s\"", sep, $1; sep = "," }')"
+[[ "$ADDRESSES" == *.* ]] || fail "$HOST has no Tailscale address. Open Tailscale there and try again."
+PAIRING="$HOME/Library/Application Support/Cortex/desktop-peer.json"
+mkdir -p "$(dirname "$PAIRING")"
+printf '{"addresses":[%s]}\n' "$ADDRESSES" > "$PAIRING.tmp"
+mv "$PAIRING.tmp" "$PAIRING"
+
 say "installing"
 STATUS=0
 run "powershell -NoProfile -ExecutionPolicy Bypass -File $STAMP.ps1 -Archive $STAMP.tgz -Peer $(tailscale_id)" || STATUS=$?
