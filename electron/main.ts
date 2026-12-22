@@ -35,6 +35,7 @@ import { vaultErrorStatus } from './knowledge/vault-files.js'
 import { ResearchNarrativeStore, vaultBackedResearch } from './knowledge/research-narrative.js'
 import { handleKnowledgeRequest, resolveKnowledgeLink } from './knowledge/http.js'
 import { selectPrimaryDisk, type MacDisk } from './mac-stats.js'
+import { handleDesktopPeerRequest } from './desktop-peer-http.js'
 import { backupPreviousVersion } from './data-backup.js'
 
 interface StoredAutomationRun {
@@ -932,6 +933,7 @@ function startWebServer() {
     }
 
     if (await handleKnowledgeRequest(req, res, url, remote, knowledgeHttpDeps)) return
+    if (await handleDesktopPeerRequest(req, res, url, { readBody, save: savePeerRecord, listMedia })) return
 
     // ─── JSON API for data sync (used by browser/iPhone) ──────
     if (url.pathname === '/api/data' && req.method === 'GET') {
@@ -1712,7 +1714,7 @@ console.log(`[Cortex] Per-write backups: ${writeBackupDir}`)
 // main-process writers (tray habit toggle, automations): sanitize →
 // versioned backups → encrypt + atomic write → broadcast data:changed.
 
-type DataChangeSource = 'ipc' | 'http' | 'main'
+type DataChangeSource = 'ipc' | 'http' | 'main' | 'peer'
 
 type WriteOutcome =
   | { ok: true; rev: string; data?: unknown }
@@ -1789,7 +1791,7 @@ async function writeDataKey(
   opts: { baseRev?: string | number | null; source: DataChangeSource },
 ): Promise<WriteOutcome> {
   if (typeof key !== 'string' || !KEY_RE.test(key)) return { ok: false, error: 'invalid key' }
-  if ((key === 'cortex-project-time' || key === GYM_REST_RECEIPTS_KEY || key === NOELLE_CRM_KEY || key === FOUNDER_RESEARCH_KEY) && opts.source !== 'main') {
+  if ((key === 'cortex-project-time' || key === GYM_REST_RECEIPTS_KEY || key === NOELLE_CRM_KEY || key === FOUNDER_RESEARCH_KEY) && opts.source !== 'main' && opts.source !== 'peer') {
     return { ok: false, error: 'managed key' }
   }
 
@@ -1815,7 +1817,7 @@ async function writeDataKey(
 
     // Optimistic concurrency — only enforced when the writer sent a baseRev.
     // Rev-less writes (deployed old writers) behave exactly as before.
-    if (baseRev !== null && baseRev !== currentRev) {
+    if ((baseRev !== null || opts.source === 'peer') && baseRev !== currentRev) {
       const { text } = await readDataFile(key)
       let currentData: unknown = null
       if (text !== null) { try { currentData = JSON.parse(text) } catch { /* corrupt */ } }
@@ -1824,7 +1826,7 @@ async function writeDataKey(
 
     try {
       let committed = serialized
-      if (key === 'cortex-habits-history') {
+      if (key === 'cortex-habits-history' && opts.source !== 'peer') {
         const { text: habitsText } = await readDataFile('cortex-habits')
         // Before the habits key is first created, the renderer may still be
         // using its built-in defaults. Do not reject those first completions.
@@ -2037,9 +2039,18 @@ ipcMain.handle('data:read', async (_event, key: string) => {
 ipcMain.handle('data:write', async (_event, key: string, data: unknown, baseRev?: string | null) =>
   writeDataKey(key, data, { baseRev: baseRev ?? null, source: 'ipc' }))
 
+// A record arriving from the paired desktop, or pulled from it.
+async function savePeerRecord(key: string, data: unknown, baseRev: string | null): Promise<WriteOutcome> {
+  const result = await writeDataKey(key, data, { source: 'peer', baseRev })
+  // The menu bar shows the work timer from memory.
+  if (result.ok && key === 'cortex-project-time') await workHoursService.load().catch(() => { /* shown again on the next command */ })
+  return result
+}
+
 // ── Media storage (images for captures) ────────────────────────────────────
 const mediaDir = path.join(dataDir, 'media')
 if (!fs.existsSync(mediaDir)) fs.mkdirSync(mediaDir, { recursive: true })
+const listMedia = () => fs.promises.readdir(mediaDir)
 
 ipcMain.handle('media:save', async (_event, id: string, base64: string) => {
   try {
