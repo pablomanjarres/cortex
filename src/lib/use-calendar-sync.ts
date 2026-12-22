@@ -4,6 +4,7 @@
 import { useEffect, useRef } from 'react'
 import { readStore, readStoreLatest, updateStoreValue } from './store'
 import {
+  canWriteCalendar,
   reconcileAssignments,
   reconcileBirthdays,
   reconcileClasses,
@@ -50,6 +51,7 @@ export function useCalendarSync() {
     ran.current = true
 
     async function init() {
+      if (!(await canWriteCalendar())) return
       try {
         // Load data from store
         const keys = ['cortex-student-assignments', 'cortex-contacts', 'cortex-classes'] as const
@@ -130,6 +132,7 @@ export function applyExternalChanges(changes: ExternalChange[]): void {
  * never sends an older value than the one the app has just sent.
  */
 export async function pollCalendar(): Promise<void> {
+  if (!(await canWriteCalendar())) return
   try {
     // Reconcile the class schedule so classes added/removed via MCP (which
     // writes cortex-classes directly) reach the calendar without an app restart.

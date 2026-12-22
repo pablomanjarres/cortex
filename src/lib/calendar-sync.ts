@@ -290,6 +290,19 @@ function removeMapping(state: CalendarSyncState, cortexType: CortexType, cortexI
 
 // ─── Calendar API abstraction (works via Electron IPC or HTTP) ────────────────
 
+let calendarAccess: Promise<boolean> | null = null
+/**
+ * Only the Mac can write to Apple Calendar. The Windows desktop serves a saved copy, to its own
+ * window and to browser pages alike, so the desktop answers. An unreachable one is asked again.
+ */
+export function canWriteCalendar(): Promise<boolean> {
+  const desktop = typeof window === 'undefined' ? undefined : window.electronAPI
+  if (desktop?.calendar) return Promise.resolve(desktop.platform !== 'win32')
+  return calendarAccess ??= fetch('/api/calendar/access')
+    .then(async (res) => (await res.json()).writable !== false)
+    .catch(() => { calendarAccess = null; return false })
+}
+
 async function calendarAPI() {
   if (window.electronAPI?.calendar) {
     return {
@@ -331,7 +344,7 @@ export async function syncAssignmentToCalendar(
   courseName: string,
   action: 'upsert' | 'delete'
 ): Promise<void> {
-  if (_syncLock) return
+  if (!(await canWriteCalendar()) || _syncLock) return
   _syncLock = true
   try {
     const api = await calendarAPI()
@@ -429,7 +442,7 @@ export async function syncBirthdayToCalendar(
   contact: ContactLike,
   action: 'upsert' | 'delete'
 ): Promise<void> {
-  if (_syncLock) return
+  if (!(await canWriteCalendar()) || _syncLock) return
   _syncLock = true
   try {
     const api = await calendarAPI()
@@ -547,7 +560,7 @@ export async function syncClassToCalendar(
   cls: ClassLike,
   action: 'upsert' | 'delete'
 ): Promise<void> {
-  if (_syncLock) return
+  if (!(await canWriteCalendar()) || _syncLock) return
   _syncLock = true
   try {
     const api = await calendarAPI()

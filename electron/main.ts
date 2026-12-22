@@ -35,6 +35,8 @@ import { vaultErrorStatus } from './knowledge/vault-files.js'
 import { ResearchNarrativeStore, vaultBackedResearch } from './knowledge/research-narrative.js'
 import { handleKnowledgeRequest, resolveKnowledgeLink } from './knowledge/http.js'
 import { selectPrimaryDisk, type MacDisk } from './mac-stats.js'
+import { startWindowsDesktop } from './windows-desktop.js'
+import { handleDesktopPeerRequest } from './desktop-peer-http.js'
 import { backupPreviousVersion } from './data-backup.js'
 
 interface StoredAutomationRun {
@@ -126,6 +128,21 @@ let systemHistoryDirty = false
 let systemHistoryPersistTimer: ReturnType<typeof setInterval> | null = null
 
 const isDev = !app.isPackaged
+const onWindows = process.platform === 'win32'
+
+function openDashboard() {
+  if (!mainWindow) createWindow()
+  else {
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.show()
+    mainWindow.focus()
+  }
+}
+
+if (onWindows) {
+  if (!app.requestSingleInstanceLock()) app.exit(0)
+  app.on('second-instance', () => { if (webServer) openDashboard() })
+}
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -133,7 +150,8 @@ function createWindow() {
     height: 900,
     minWidth: 900,
     minHeight: 600,
-    titleBarStyle: 'hiddenInset',
+    titleBarStyle: onWindows ? 'default' : 'hiddenInset',
+    autoHideMenuBar: onWindows,
     backgroundColor: '#000000',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -742,6 +760,7 @@ function createTray() {
 // so the tray must only advertise URLs that gate actually accepts. Plain LAN
 // IPs are deliberately NOT advertised.
 function getTailscaleIP(): string | null {
+  if (onWindows) return null
   const interfaces = os.networkInterfaces()
   for (const name of Object.keys(interfaces)) {
     for (const iface of interfaces[name] || []) {
@@ -841,7 +860,7 @@ function readScheduledTasks(): { name: string; description: string }[] {
   } catch { return [] }
 }
 
-function startWebServer() {
+function startWebServer(host = '0.0.0.0') {
   if (webServer) return
   const distPath = path.join(__dirname, '../dist')
   webServer = http.createServer(async (req, res) => {
@@ -932,6 +951,7 @@ function startWebServer() {
     }
 
     if (await handleKnowledgeRequest(req, res, url, remote, knowledgeHttpDeps)) return
+    if (await handleDesktopPeerRequest(req, res, url, { readBody, save: savePeerRecord, listMedia, isPaired })) return
 
     // ─── JSON API for data sync (used by browser/iPhone) ──────
     if (url.pathname === '/api/data' && req.method === 'GET') {
@@ -961,14 +981,16 @@ function startWebServer() {
       try {
         const values: Record<string, unknown> = {}
         const revs: Record<string, string | null> = {}
+        const recovered: string[] = [] // backups standing in for unreadable files
         for (const key of keys) {
-          const { text, rev } = await readDataFile(key)
+          const { text, rev, recovered: restored } = await readDataFile(key)
           revs[key] = rev
+          if (restored || (text === null && rev !== null)) recovered.push(key)
           if (text === null) { values[key] = null; continue }
           try { values[key] = JSON.parse(text) } catch { values[key] = null }
         }
         res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': getAllowedOrigin(req) })
-        res.end(JSON.stringify({ values, revs }))
+        res.end(JSON.stringify({ values, revs, recovered }))
       } catch { res.writeHead(500); res.end('Read error') }
       return
     }
@@ -1108,6 +1130,11 @@ function startWebServer() {
 
     // ─── HTTP API: Electron-only features (for PWA/browser) ───
     const corsHeaders = { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': getAllowedOrigin(req) }
+
+    if (url.pathname === '/api/calendar/access' && req.method === 'GET') {
+      res.writeHead(200, corsHeaders); res.end(JSON.stringify({ writable: !onWindows }))
+      return
+    }
 
     if (url.pathname === '/api/calendar/today' && req.method === 'GET') {
       try {
@@ -1400,7 +1427,7 @@ function startWebServer() {
       res.end(fs.readFileSync(filePath))
     } catch { res.writeHead(404); res.end('Not found') }
   })
-  webServer.listen(WEB_PORT, '0.0.0.0')
+  webServer.listen(WEB_PORT, host)
 }
 
 function stopWebServer() { if (webServer) { webServer.close(); webServer = null } }
@@ -1666,11 +1693,11 @@ const envDataDir = (() => {
 
 const dataDir = envDataDir ?? (isDev
   ? path.join(__dirname, '..', 'data')
-  : iCloudDir)
+  : onWindows ? path.join(app.getPath('userData'), 'data') : iCloudDir)
 if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true })
 
 // Migrate existing data from legacy location to iCloud (skipped when CORTEX_DATA_DIR overrides)
-if (!isDev && !envDataDir && fs.existsSync(legacyDir) && legacyDir !== dataDir) {
+if (!onWindows && !isDev && !envDataDir && fs.existsSync(legacyDir) && legacyDir !== dataDir) {
   const legacyFiles = fs.readdirSync(legacyDir)
   if (legacyFiles.length > 0) {
     console.log(`[Cortex] Migrating ${legacyFiles.length} items from legacy dir to iCloud...`)
@@ -1712,7 +1739,7 @@ console.log(`[Cortex] Per-write backups: ${writeBackupDir}`)
 // main-process writers (tray habit toggle, automations): sanitize →
 // versioned backups → encrypt + atomic write → broadcast data:changed.
 
-type DataChangeSource = 'ipc' | 'http' | 'main'
+type DataChangeSource = 'ipc' | 'http' | 'main' | 'peer'
 
 type WriteOutcome =
   | { ok: true; rev: string; data?: unknown }
@@ -1734,7 +1761,7 @@ async function statRev(file: string): Promise<string | null> {
  * Read a store key (async), falling back to .bak / versioned backups when the
  * main file is corrupt. Returns the decrypted JSON text plus the main file's rev.
  */
-async function readDataFile(key: string): Promise<{ text: string | null; rev: string | null }> {
+async function readDataFile(key: string): Promise<{ text: string | null; rev: string | null; recovered?: boolean }> {
   const file = path.join(dataDir, `${key}.json`)
   const rev = await statRev(file)
   if (rev === null) return { text: null, rev: null }
@@ -1751,7 +1778,7 @@ async function readDataFile(key: string): Promise<{ text: string | null; rev: st
         const text = await readAndDecryptAsync(path.join(dir, `${key}.bak.json`))
         JSON.parse(text)
         console.warn(`[Cortex] data read: recovered "${key}" from .bak in ${dir}`)
-        return { text, rev }
+        return { text, rev, recovered: true }
       } catch { /* continue to versioned fallback */ }
       // Fallback 2: latest readable versioned backup
       try {
@@ -1762,7 +1789,7 @@ async function readDataFile(key: string): Promise<{ text: string | null; rev: st
             const text = await readAndDecryptAsync(path.join(versionsDir, v))
             JSON.parse(text)
             console.warn(`[Cortex] data read: recovered "${key}" from version ${v} in ${dir}`)
-            return { text, rev }
+            return { text, rev, recovered: true }
           } catch { /* try next version */ }
         }
       } catch { /* no versions dir */ }
@@ -1789,7 +1816,7 @@ async function writeDataKey(
   opts: { baseRev?: string | number | null; source: DataChangeSource },
 ): Promise<WriteOutcome> {
   if (typeof key !== 'string' || !KEY_RE.test(key)) return { ok: false, error: 'invalid key' }
-  if ((key === 'cortex-project-time' || key === GYM_REST_RECEIPTS_KEY || key === NOELLE_CRM_KEY || key === FOUNDER_RESEARCH_KEY) && opts.source !== 'main') {
+  if ((key === 'cortex-project-time' || key === GYM_REST_RECEIPTS_KEY || key === NOELLE_CRM_KEY || key === FOUNDER_RESEARCH_KEY) && opts.source !== 'main' && opts.source !== 'peer') {
     return { ok: false, error: 'managed key' }
   }
 
@@ -1815,7 +1842,7 @@ async function writeDataKey(
 
     // Optimistic concurrency — only enforced when the writer sent a baseRev.
     // Rev-less writes (deployed old writers) behave exactly as before.
-    if (baseRev !== null && baseRev !== currentRev) {
+    if ((baseRev !== null || opts.source === 'peer') && baseRev !== currentRev) {
       const { text } = await readDataFile(key)
       let currentData: unknown = null
       if (text !== null) { try { currentData = JSON.parse(text) } catch { /* corrupt */ } }
@@ -1824,7 +1851,7 @@ async function writeDataKey(
 
     try {
       let committed = serialized
-      if (key === 'cortex-habits-history') {
+      if (key === 'cortex-habits-history' && opts.source !== 'peer') {
         const { text: habitsText } = await readDataFile('cortex-habits')
         // Before the habits key is first created, the renderer may still be
         // using its built-in defaults. Do not reject those first completions.
@@ -2037,9 +2064,29 @@ ipcMain.handle('data:read', async (_event, key: string) => {
 ipcMain.handle('data:write', async (_event, key: string, data: unknown, baseRev?: string | null) =>
   writeDataKey(key, data, { baseRev: baseRev ?? null, source: 'ipc' }))
 
+// A record arriving from the paired desktop, or pulled from it.
+async function savePeerRecord(key: string, data: unknown, baseRev: string | null): Promise<WriteOutcome> {
+  const write = () => writeDataKey(key, data, { source: 'peer', baseRev })
+  // These services read, change and write their record as one step. Wait for that step.
+  const owner = key === 'cortex-project-time' ? workHoursService : key === FOUNDER_RESEARCH_KEY ? founderResearchService : null
+  const result = owner ? await owner.exclusive(write) : await write()
+  // The menu bar shows the work timer from memory.
+  if (result.ok && key === 'cortex-project-time') await workHoursService.load().catch(() => { /* shown again on the next command */ })
+  return result
+}
+
+/** The installer saves the paired desktop's addresses here. Without them the sync routes stay closed. */
+function isPaired(address: string): boolean {
+  try {
+    const { addresses } = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'desktop-peer.json'), 'utf8')) as { addresses?: unknown }
+    return Array.isArray(addresses) && addresses.includes(address.replace(/^::ffff:/, ''))
+  } catch { return false }
+}
+
 // ── Media storage (images for captures) ────────────────────────────────────
 const mediaDir = path.join(dataDir, 'media')
 if (!fs.existsSync(mediaDir)) fs.mkdirSync(mediaDir, { recursive: true })
+const listMedia = () => fs.promises.readdir(mediaDir)
 
 ipcMain.handle('media:save', async (_event, id: string, base64: string) => {
   try {
@@ -2252,6 +2299,11 @@ app.on('ready', async () => {
     return
   }
   if (encResult === 'unavailable') {
+    if (onWindows) {
+      dialog.showErrorBox('Cortex', 'Windows storage encryption is unavailable. No records were imported.')
+      app.exit(1)
+      return
+    }
     console.warn('[Cortex] safeStorage unavailable — data will NOT be encrypted at rest')
   } else {
     migrateToEncrypted(dataDir, backupDir)
@@ -2261,6 +2313,37 @@ app.on('ready', async () => {
   try { await workHoursService.restore() } catch (error) {
     console.error('[Cortex] Could not restore project time:', error)
     dialog.showErrorBox('Project time unavailable', 'Cortex could not read the saved work timer. Check the app log before tracking more time.')
+  }
+
+  if (onWindows) {
+    try {
+      await startWindowsDesktop({
+        records: {
+          keys: () => fs.readdirSync(dataDir).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5)),
+          read: readDataFile,
+          save: async (key, data, baseRev) => (await savePeerRecord(key, data, baseRev)).ok,
+        },
+        media: {
+          list: listMedia,
+          read: id => fs.promises.readFile(path.join(mediaDir, id)),
+          // A copy cut short by sleep must not pass for the whole file.
+          save: async (id, bytes) => {
+            const partial = path.join(mediaDir, `.${id}.partial`)
+            await fs.promises.writeFile(partial, bytes)
+            await fs.promises.rename(partial, path.join(mediaDir, id))
+          },
+        },
+      }, openDashboard)
+    } catch {
+      dialog.showErrorBox('Cortex', 'First sync failed. Check the paired computer and Tailscale, then open Cortex again.')
+      app.exit(1)
+      return
+    }
+    startWebServer('127.0.0.1')
+    if (!process.argv.includes('--background')) openDashboard()
+    cleanupOldDailyFiles()
+    autoExportInterval = setInterval(autoExport, 30 * 60 * 1000)
+    return
   }
 
   gymRestAlerts = new GymRestAlerts({
@@ -2328,7 +2411,7 @@ app.on('ready', async () => {
     push: pushDeadlineAlert,
   })
 })
-app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
+app.on('window-all-closed', () => { if (!onWindows && process.platform !== 'darwin') app.quit() })
 app.on('activate', () => { if (mainWindow === null) createWindow() })
 let quitExportDone = false
 app.on('before-quit', (event) => {
@@ -2338,8 +2421,10 @@ app.on('before-quit', (event) => {
   if (traySystemTimer) clearInterval(traySystemTimer)
   if (systemHistoryPersistTimer) clearInterval(systemHistoryPersistTimer)
   // Force-flush regardless of dirty flag so the latest 5s sample lands.
-  systemHistoryDirty = true
-  persistSystemHistory()
+  if (!onWindows) {
+    systemHistoryDirty = true
+    persistSystemHistory()
+  }
   if (autoExportInterval) clearInterval(autoExportInterval)
   if (stopDeadlineAlerts) { stopDeadlineAlerts(); stopDeadlineAlerts = null }
   gymRestAlerts?.stop()

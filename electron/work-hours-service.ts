@@ -17,18 +17,22 @@ export class WorkHoursService {
   constructor(
     private readonly store: WorkHoursStore,
     private readonly onCommitted: (state: WorkHoursState) => void = () => {},
+    private readonly platform: string = process.platform,
   ) {}
 
-  private enqueue<T>(operation: () => Promise<T>): Promise<T> {
+  /** Runs after every command already waiting, so nothing else writes the record meanwhile. */
+  exclusive<T>(operation: () => Promise<T>): Promise<T> {
     const result = this.sequence.then(operation, operation)
     this.sequence = result.then(() => undefined, () => undefined)
     return result
   }
 
   command(command: WorkHoursCommand, now = new Date().toISOString()): Promise<WorkHoursState> {
-    return this.enqueue(async () => {
+    return this.exclusive(async () => {
       const current = await this.store.read() ?? emptyWorkHoursState()
-      const next = applyWorkHoursCommand(current, command, now)
+      const applied = applyWorkHoursCommand(current, command, now)
+      const started = applied.active && applied.active.id !== current.active?.id
+      const next = started ? { ...applied, active: { ...applied.active!, startedOn: this.platform } } : applied
       await this.store.write(next)
       this.onCommitted(next)
       return next
@@ -36,17 +40,18 @@ export class WorkHoursService {
   }
 
   load(): Promise<WorkHoursState> {
-    return this.enqueue(async () => {
+    return this.exclusive(async () => {
       const state = await this.store.read() ?? emptyWorkHoursState()
       this.onCommitted(state)
       return state
     })
   }
 
+  /** Closes a timer this desktop left open. One started on the paired desktop may still be running there. */
   restore(now = new Date().toISOString()): Promise<WorkHoursState> {
-    return this.enqueue(async () => {
+    return this.exclusive(async () => {
       const current = await this.store.read() ?? emptyWorkHoursState()
-      if (!current.active || current.active.interrupted) {
+      if (!current.active || current.active.interrupted || (current.active.startedOn ?? 'darwin') !== this.platform) {
         this.onCommitted(current)
         return current
       }

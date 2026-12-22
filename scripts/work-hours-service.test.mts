@@ -62,3 +62,16 @@ test('restoring an active interval flags it for review before billing', async ()
   assert.equal(stored.sessions[0]?.needsReview, true)
   assert.equal(stored.sessions[0]?.endedAt, '2026-09-27T15:00:00.000Z')
 })
+
+test('a restart closes only a timer that this desktop started', async () => {
+  let state: WorkHoursState | null = null
+  const on = (platform: string) => new WorkHoursService({ read: async () => state, write: async (next) => { state = next } }, undefined, platform)
+  const mac = on('darwin'), windows = on('win32')
+  const created = await windows.command({ type: 'add-project', id: 'p', name: 'Client' }, '2026-12-22T14:00:00.000Z')
+  assert.equal(created.active, null)
+  await windows.command({ type: 'start', id: 't1', projectId: 'p' }, '2026-12-22T15:00:00.000Z')
+  assert.equal((await mac.restore('2026-12-22T16:00:00.000Z')).active?.id, 't1')
+  const closed = await windows.restore('2026-12-22T17:00:00.000Z')
+  assert.equal(closed.active, null)
+  assert.equal(closed.sessions[0].needsReview, true)
+})

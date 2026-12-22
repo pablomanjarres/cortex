@@ -11,6 +11,8 @@ export interface ActiveWork {
   projectId: string
   startedAt: string
   interrupted: boolean
+  /** Platform of the desktop that started it. Older timers omit this and belong to the Mac. */
+  startedOn?: string
   /** Automatic activity is unbilled until explicitly reviewed. Legacy/manual timers omit this flag. */
   billable?: boolean
 }
