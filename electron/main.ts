@@ -35,6 +35,7 @@ import { vaultErrorStatus } from './knowledge/vault-files.js'
 import { ResearchNarrativeStore, vaultBackedResearch } from './knowledge/research-narrative.js'
 import { handleKnowledgeRequest, resolveKnowledgeLink } from './knowledge/http.js'
 import { selectPrimaryDisk, type MacDisk } from './mac-stats.js'
+import { startWindowsDesktop } from './windows-desktop.js'
 import { handleDesktopPeerRequest } from './desktop-peer-http.js'
 import { backupPreviousVersion } from './data-backup.js'
 
@@ -127,6 +128,21 @@ let systemHistoryDirty = false
 let systemHistoryPersistTimer: ReturnType<typeof setInterval> | null = null
 
 const isDev = !app.isPackaged
+const onWindows = process.platform === 'win32'
+
+function openDashboard() {
+  if (!mainWindow) createWindow()
+  else {
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.show()
+    mainWindow.focus()
+  }
+}
+
+if (onWindows) {
+  if (!app.requestSingleInstanceLock()) app.exit(0)
+  app.on('second-instance', () => { if (webServer) openDashboard() })
+}
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -134,7 +150,8 @@ function createWindow() {
     height: 900,
     minWidth: 900,
     minHeight: 600,
-    titleBarStyle: 'hiddenInset',
+    titleBarStyle: onWindows ? 'default' : 'hiddenInset',
+    autoHideMenuBar: onWindows,
     backgroundColor: '#000000',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -743,6 +760,7 @@ function createTray() {
 // so the tray must only advertise URLs that gate actually accepts. Plain LAN
 // IPs are deliberately NOT advertised.
 function getTailscaleIP(): string | null {
+  if (onWindows) return null
   const interfaces = os.networkInterfaces()
   for (const name of Object.keys(interfaces)) {
     for (const iface of interfaces[name] || []) {
@@ -842,7 +860,7 @@ function readScheduledTasks(): { name: string; description: string }[] {
   } catch { return [] }
 }
 
-function startWebServer() {
+function startWebServer(host = '0.0.0.0') {
   if (webServer) return
   const distPath = path.join(__dirname, '../dist')
   webServer = http.createServer(async (req, res) => {
@@ -1402,7 +1420,7 @@ function startWebServer() {
       res.end(fs.readFileSync(filePath))
     } catch { res.writeHead(404); res.end('Not found') }
   })
-  webServer.listen(WEB_PORT, '0.0.0.0')
+  webServer.listen(WEB_PORT, host)
 }
 
 function stopWebServer() { if (webServer) { webServer.close(); webServer = null } }
@@ -1668,11 +1686,11 @@ const envDataDir = (() => {
 
 const dataDir = envDataDir ?? (isDev
   ? path.join(__dirname, '..', 'data')
-  : iCloudDir)
+  : onWindows ? path.join(app.getPath('userData'), 'data') : iCloudDir)
 if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true })
 
 // Migrate existing data from legacy location to iCloud (skipped when CORTEX_DATA_DIR overrides)
-if (!isDev && !envDataDir && fs.existsSync(legacyDir) && legacyDir !== dataDir) {
+if (!onWindows && !isDev && !envDataDir && fs.existsSync(legacyDir) && legacyDir !== dataDir) {
   const legacyFiles = fs.readdirSync(legacyDir)
   if (legacyFiles.length > 0) {
     console.log(`[Cortex] Migrating ${legacyFiles.length} items from legacy dir to iCloud...`)
@@ -2263,10 +2281,46 @@ app.on('ready', async () => {
     return
   }
   if (encResult === 'unavailable') {
+    if (onWindows) {
+      dialog.showErrorBox('Cortex', 'Windows storage encryption is unavailable. No records were imported.')
+      app.exit(1)
+      return
+    }
     console.warn('[Cortex] safeStorage unavailable — data will NOT be encrypted at rest')
   } else {
     migrateToEncrypted(dataDir, backupDir)
     console.log('[Cortex] Data encryption active')
+  }
+
+  if (onWindows) {
+    try {
+      await startWindowsDesktop({
+        records: {
+          keys: () => fs.readdirSync(dataDir).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5)),
+          read: readDataFile,
+          save: async (key, data, baseRev) => (await savePeerRecord(key, data, baseRev)).ok,
+        },
+        media: {
+          list: listMedia,
+          read: id => fs.promises.readFile(path.join(mediaDir, id)),
+          // A copy cut short by sleep must not pass for the whole file.
+          save: async (id, bytes) => {
+            const partial = path.join(mediaDir, `.${id}.partial`)
+            await fs.promises.writeFile(partial, bytes)
+            await fs.promises.rename(partial, path.join(mediaDir, id))
+          },
+        },
+      }, openDashboard)
+    } catch {
+      dialog.showErrorBox('Cortex', 'First sync failed. Check the paired computer and Tailscale, then open Cortex again.')
+      app.exit(1)
+      return
+    }
+    startWebServer('127.0.0.1')
+    if (!process.argv.includes('--background')) openDashboard()
+    cleanupOldDailyFiles()
+    autoExportInterval = setInterval(autoExport, 30 * 60 * 1000)
+    return
   }
 
   try { await workHoursService.restore() } catch (error) {
@@ -2339,7 +2393,7 @@ app.on('ready', async () => {
     push: pushDeadlineAlert,
   })
 })
-app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
+app.on('window-all-closed', () => { if (!onWindows && process.platform !== 'darwin') app.quit() })
 app.on('activate', () => { if (mainWindow === null) createWindow() })
 let quitExportDone = false
 app.on('before-quit', (event) => {
@@ -2349,8 +2403,10 @@ app.on('before-quit', (event) => {
   if (traySystemTimer) clearInterval(traySystemTimer)
   if (systemHistoryPersistTimer) clearInterval(systemHistoryPersistTimer)
   // Force-flush regardless of dirty flag so the latest 5s sample lands.
-  systemHistoryDirty = true
-  persistSystemHistory()
+  if (!onWindows) {
+    systemHistoryDirty = true
+    persistSystemHistory()
+  }
   if (autoExportInterval) clearInterval(autoExportInterval)
   if (stopDeadlineAlerts) { stopDeadlineAlerts(); stopDeadlineAlerts = null }
   gymRestAlerts?.stop()
