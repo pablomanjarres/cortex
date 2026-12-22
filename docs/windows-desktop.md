@@ -16,7 +16,7 @@ Sign in to Windows, then run this on the Mac:
 CORTEX_WINDOWS_HOST=my-laptop npm run windows:install
 ```
 
-`my-laptop` is the name you use with `ssh`. The script builds the app, copies it over and starts it. Cortex then opens in the system tray each time you sign in to Windows. The first install also pairs the two computers and copies every record from the Mac.
+`my-laptop` is the name you use with `ssh`. The script builds the app, copies it over and starts it. Cortex then opens in the system tray each time you sign in to Windows. The first install also pairs the two computers and copies every record from the Mac. The Mac accepts synced records only from the paired computer.
 
 Run the same command to update. The previous version stays beside the new one and comes back if the new one doesn't answer.
 
