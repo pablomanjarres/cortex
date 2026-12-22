@@ -47,9 +47,14 @@ function merge(base: unknown, here: unknown, there: unknown): unknown {
   return rows ? [...rows.values()] : CLASH
 }
 
-// A restart flags the running timer as interrupted. That flag alone is not an edit.
-const unflagTimer = (value: unknown) => isFields(value) && isFields(value.active)
-  ? { ...value, active: { ...value.active, interrupted: false } } : value
+// A desktop closes its own open timer when it restarts, and marks the session for review.
+// If the other desktop has stopped or switched that timer since, its answer is the real one.
+function undoRestart(value: unknown, base: unknown): unknown {
+  if (!isFields(value) || !isFields(base) || !isFields(base.active) || value.active !== null || !Array.isArray(value.sessions)) return value
+  const { id } = base.active
+  const closed = (row: unknown) => isFields(row) && row.id === id && row.needsReview === true
+  return value.sessions.some(closed) ? { ...value, active: base.active, sessions: value.sessions.filter(row => !closed(row)) } : value
+}
 
 export type Plan = { action: 'same' | 'gone' | 'pull' | 'push' | 'conflict' } | { action: 'merge'; data: unknown }
 
@@ -63,7 +68,7 @@ export function decide(key: string, local: unknown, remote: unknown, agreed?: st
   if (there === agreed) return { action: 'push' }
   if (agreed && digest(base) === agreed) {
     let data = merge(base, local, remote)
-    if (data === CLASH && key === PROJECT_TIME) data = merge(unflagTimer(base), unflagTimer(local), unflagTimer(remote))
+    if (data === CLASH && key === PROJECT_TIME) data = merge(base, undoRestart(local, base), undoRestart(remote, base))
     if (data !== CLASH && data !== undefined) return { action: 'merge', data }
   }
   return { action: 'conflict' }
