@@ -44,7 +44,7 @@ async function download(origin: string): Promise<void> {
 }
 
 let refreshing: Promise<void> | null = null
-/** The saved copy once read. Eightfold asks for dozens of months in a row. */
+/** The saved copy once read. The Obsidian calendar asks for dozens of months in a row. */
 let current: Snapshot | null = null
 
 export function refreshCalendarCache(origin: string): Promise<void> {
