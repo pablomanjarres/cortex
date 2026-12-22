@@ -1,92 +1,7 @@
 import assert from 'node:assert/strict'
-import http from 'node:http'
-import type { AddressInfo } from 'node:net'
-import test, { type TestContext } from 'node:test'
-import { handleDesktopPeerRequest } from '../electron/desktop-peer-http.ts'
-import { peerMedia, peerOrigin, syncMedia, syncRecords, validKey, validMedia, type Baseline, type DesktopStore, type Pass } from '../electron/desktop-sync.ts'
-
-/** One desktop's records and media, with a revision that changes on every write. */
-function desktop(records: Record<string, unknown>, media: Record<string, string> = {}) {
-  const rows = new Map(Object.entries(records).map(([key, value]) => [key, { value, rev: '1' }]))
-  const files = new Map(Object.entries(media))
-  const set = (key: string, value: unknown) => { rows.set(key, { value, rev: String(Number(rows.get(key)?.rev ?? 0) + 1) }) }
-  const save = async (key: string, value: unknown, rev: string | null) => {
-    if ((rows.get(key)?.rev ?? null) !== rev) return false
-    set(key, value)
-    return true
-  }
-  const store: DesktopStore = {
-    records: {
-      keys: () => [...rows.keys()],
-      read: async key => ({ text: rows.has(key) ? JSON.stringify(rows.get(key)!.value) : null, rev: rows.get(key)?.rev ?? null }),
-      save,
-    },
-    media: {
-      list: async () => [...files.keys()],
-      read: async id => Buffer.from(files.get(id)!),
-      save: async (id, bytes) => { files.set(id, bytes.toString()) },
-    },
-  }
-  return { rows, files, set, save, store, get: (key: string) => rows.get(key)?.value }
-}
-type Desktop = ReturnType<typeof desktop>
-
-const readBody = async (req: http.IncomingMessage) => {
-  let body = ''
-  for await (const chunk of req) body += chunk
-  return body
-}
-
-async function listen(t: TestContext, handler: http.RequestListener) {
-  const server = http.createServer(handler)
-  await new Promise<void>(resolve => { server.listen(0, '127.0.0.1', resolve) })
-  t.after(() => server.close())
-  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-}
-
-/** The other desktop, answering the routes sync uses. An older build only has the plain data routes. */
-const serve = (t: TestContext, other: Desktop, build = { older: false }) => listen(t, async (req, res) => {
-  const url = new URL(req.url!, 'http://peer')
-  const json = (value: unknown) => { res.end(JSON.stringify(value)) }
-  if (!build.older && await handleDesktopPeerRequest(req, res, url, {
-    readBody,
-    save: async (key, data, rev) => await other.save(key, data, rev) ? { ok: true } : { ok: false, conflict: true },
-    listMedia: async () => [...other.files.keys()],
-  })) return
-  if (url.pathname === '/api/data/keys') return json([...other.rows.keys()])
-  if (url.pathname === '/api/data/batch') {
-    const keys = url.searchParams.get('keys')!.split(',')
-    return json({
-      values: Object.fromEntries(keys.map(key => [key, other.get(key) ?? null])),
-      revs: Object.fromEntries(keys.map(key => [key, other.rows.get(key)?.rev ?? null])),
-    })
-  }
-  if (url.pathname === '/api/data') {
-    const { key, data, baseRev } = JSON.parse(await readBody(req))
-    if (key !== 'cortex-project-time') return json({ ok: await other.save(key, data, baseRev) })
-    res.statusCode = 403
-    return json({ error: 'managed key' })
-  }
-  if (url.pathname === '/api/media' && req.method === 'POST') {
-    const { id, base64 } = JSON.parse(await readBody(req))
-    other.files.set(id, Buffer.from(base64, 'base64').toString())
-    return json(true)
-  }
-  if (url.pathname === '/api/media') return json('data:image/png;base64,' + Buffer.from(other.files.get(url.searchParams.get('id')!)!).toString('base64'))
-  res.setHeader('Content-Type', 'text/html')
-  res.end('<!doctype html>')
-})
-
-/** A desktop paired with the one at `origin`, syncing the way the tray does. */
-function pair(origin: string, here: Desktop) {
-  const state: Baseline = { peer: 'mac', hashes: {}, values: {}, media: [], conflicts: [] }
-  const sync = async (choices?: Pass['choices']) => {
-    const media = await peerMedia(origin)
-    await syncRecords(origin, here.store.records, state, { full: true, choices, older: !media })
-    if (media) await syncMedia(origin, media, here.store.media, state)
-  }
-  return { state, sync }
-}
+import test from 'node:test'
+import { peerMedia, peerOrigin, validKey, validMedia } from '../electron/desktop-sync.ts'
+import { desktop, listen, pair, serve } from './desktop-sync-harness.mts'
 
 test('only the paired online peer can supply an address', () => {
   const peer = { ID: 'device', Online: true, TailscaleIPs: ['100.64.1.2'] }
@@ -97,6 +12,7 @@ test('only the paired online peer can supply an address', () => {
   assert.equal(validKey('../notes'), false)
   assert.equal(validKey('cortex-habits 2'), false)
   assert.equal(validKey('cortex-habits'), true)
+  assert.equal(validKey('cortex-cache-projects'), false)
   assert.equal(validMedia('.DS_Store'), false)
   assert.equal(validMedia('cap-1-0.png'), true)
 })
@@ -192,4 +108,13 @@ test('web pages and incomplete writes cannot reach managed records', async t => 
   assert.equal((await fetch(origin + '/api/desktop-sync/other')).status, 404)
   assert.deepEqual(mac.get('cortex-project-time'), { sessions: [] })
   assert.equal((await post(write)).status, 200)
+})
+
+test('only the paired desktop reaches managed records and media', async t => {
+  const mac = desktop({ 'cortex-project-time': { sessions: [] } }, { 'cap-1.png': 'one' })
+  const origin = await serve(t, mac, { stranger: true })
+  const body = JSON.stringify({ key: 'cortex-project-time', data: {}, baseRev: '1' })
+  assert.equal((await fetch(origin + '/api/desktop-sync/record', { method: 'POST', body })).status, 403)
+  assert.equal(await peerMedia(origin), null)
+  assert.deepEqual(mac.get('cortex-project-time'), { sessions: [] })
 })
