@@ -2,6 +2,9 @@ import { execFile, execSync } from 'child_process'
 import fs from 'fs'
 import path from 'path'
 import { app } from 'electron'
+import { cachedEvent, cachedRange, cachedToday } from './calendar-cache.js'
+
+export { refreshCalendarCache } from './calendar-cache.js'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -506,6 +509,7 @@ function runCalHelper(args: string[], stdin?: string): Promise<string> {
 // ─── Public API ───────────────────────────────────────────────────────────────
 
 export function getTodayEvents(): Promise<CalendarEvent[]> {
+  if (process.platform === 'win32') return cachedToday()
   return runCalHelper(['read-today']).then((stdout) => {
     try {
       const events: CalendarEventFull[] = JSON.parse(stdout)
@@ -525,6 +529,7 @@ export function getTodayEvents(): Promise<CalendarEvent[]> {
 }
 
 export function createCalendarEvent(payload: CreateEventPayload): Promise<{ id: string; success: boolean; missedDates?: string[] }> {
+  if (process.platform === 'win32') return Promise.resolve({ id: '', success: false })
   const input = JSON.stringify(payload)
   return runCalHelper(['create'], input).then((stdout) => {
     const result = JSON.parse(stdout)
@@ -538,6 +543,7 @@ export function createCalendarEvent(payload: CreateEventPayload): Promise<{ id: 
 }
 
 export function updateCalendarEvent(eventId: string, payload: UpdateEventPayload): Promise<{ success: boolean }> {
+  if (process.platform === 'win32') return Promise.resolve({ success: false })
   const input = JSON.stringify(payload)
   return runCalHelper(['update', eventId], input).then((stdout) => {
     const result = JSON.parse(stdout)
@@ -549,6 +555,7 @@ export function updateCalendarEvent(eventId: string, payload: UpdateEventPayload
 }
 
 export function deleteCalendarEvent(eventId: string): Promise<{ success: boolean }> {
+  if (process.platform === 'win32') return Promise.resolve({ success: false })
   return runCalHelper(['delete', eventId]).then((stdout) => {
     const result = JSON.parse(stdout)
     return { success: result.success === true }
@@ -562,6 +569,7 @@ export function deleteCalendarEvent(eventId: string): Promise<{ success: boolean
 // The birthday sync creates an event when it finds none, so a timeout that
 // looked like "no events" would make it create a duplicate.
 export function getEventsInRange(start: string, end: string): Promise<CalendarEventFull[]> {
+  if (process.platform === 'win32') return cachedRange(start, end)
   return runCalHelper(['read-range', start, end]).then((stdout) => {
     try {
       return JSON.parse(stdout) as CalendarEventFull[]
@@ -573,6 +581,7 @@ export function getEventsInRange(start: string, end: string): Promise<CalendarEv
 }
 
 export function getCalendarEvent(eventId: string): Promise<CalendarEventFull | null> {
+  if (process.platform === 'win32') return cachedEvent(eventId)
   return runCalHelper(['get', eventId]).then((stdout) => {
     const result = JSON.parse(stdout)
     if (result.error) return null
@@ -583,6 +592,7 @@ export function getCalendarEvent(eventId: string): Promise<CalendarEventFull | n
 // ─── Birthday sync (legacy AppleScript — kept for fallback) ───────────────────
 
 export function syncBirthdays(birthdays: BirthdayEntry[], calendarEmail?: string): Promise<{ created: number; skipped: number }> {
+  if (process.platform === 'win32') return Promise.resolve({ created: 0, skipped: birthdays.length })
   if (birthdays.length === 0) return Promise.resolve({ created: 0, skipped: 0 })
 
   const eventBlocks = birthdays.map((b) => {
