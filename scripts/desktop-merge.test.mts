@@ -43,12 +43,16 @@ test('the same field edited twice, or an edit against a removal, needs a person'
   assert.equal(against('cortex-notes', ['a'], ['a', 'b'], ['a', 'c']).action, 'conflict')
 })
 
-test('a timer stopped on one desktop survives the restart flag from the other', () => {
+test('a timer stopped or switched on one desktop wins over a restart of the other', () => {
   const active = { id: 't1', projectId: 'p', startedAt: '2026-12-22T15:00:00.000Z', interrupted: false }
   const base = { projects: [], active, sessions: [{ id: 's1' }], reports: [] }
-  const stopped = { ...base, active: null, sessions: [{ id: 's1' }, { id: 't1' }] }
-  const flagged = { ...base, active: { ...active, interrupted: true } }
-  assert.deepEqual(against('cortex-project-time', base, stopped, flagged), { action: 'merge', data: stopped })
-  const switched = { ...flagged, active: { ...active, id: 't2' } }
-  assert.equal(against('cortex-project-time', base, stopped, switched).action, 'conflict')
+  const restarted = { ...base, active: null, sessions: [{ id: 's1' }, { id: 't1', endedAt: '2026-12-22T19:00:00.000Z', needsReview: true }] }
+  const stopped = { ...base, active: null, sessions: [{ id: 's1' }, { id: 't1', endedAt: '2026-12-22T16:00:00.000Z', needsReview: false }] }
+  const switched = { ...stopped, active: { ...active, id: 't2' } }
+  for (const real of [stopped, switched]) {
+    assert.deepEqual(against('cortex-project-time', base, real, restarted), { action: 'merge', data: real })
+    assert.deepEqual(against('cortex-project-time', base, restarted, real), { action: 'merge', data: real })
+  }
+  assert.equal(against('cortex-project-time', base, base, restarted).action, 'pull')
+  assert.equal(against('cortex-project-time', base, switched, { ...stopped, active: { ...active, id: 't3' } }).action, 'conflict')
 })
