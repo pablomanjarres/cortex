@@ -46,7 +46,7 @@ export function useCalendarSync() {
   const ran = useRef(false)
 
   useEffect(() => {
-    if (ran.current) return
+    if (window.electronAPI?.platform === 'win32' || ran.current) return
     ran.current = true
 
     async function init() {
@@ -88,6 +88,7 @@ export function useCalendarSync() {
 
   // Periodic polling for external changes: first poll after 10s, then every 5 min
   useEffect(() => {
+    if (window.electronAPI?.platform === 'win32') return
     const timeout = setTimeout(pollCalendar, 10000)
     const interval = setInterval(pollCalendar, 5 * 60 * 1000)
     return () => { clearTimeout(timeout); clearInterval(interval) }

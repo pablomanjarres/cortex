@@ -331,7 +331,7 @@ export async function syncAssignmentToCalendar(
   courseName: string,
   action: 'upsert' | 'delete'
 ): Promise<void> {
-  if (_syncLock) return
+  if (_syncLock || (typeof window !== 'undefined' && window.electronAPI?.platform === 'win32')) return
   _syncLock = true
   try {
     const api = await calendarAPI()
@@ -429,7 +429,7 @@ export async function syncBirthdayToCalendar(
   contact: ContactLike,
   action: 'upsert' | 'delete'
 ): Promise<void> {
-  if (_syncLock) return
+  if (_syncLock || (typeof window !== 'undefined' && window.electronAPI?.platform === 'win32')) return
   _syncLock = true
   try {
     const api = await calendarAPI()
@@ -547,7 +547,7 @@ export async function syncClassToCalendar(
   cls: ClassLike,
   action: 'upsert' | 'delete'
 ): Promise<void> {
-  if (_syncLock) return
+  if (_syncLock || (typeof window !== 'undefined' && window.electronAPI?.platform === 'win32')) return
   _syncLock = true
   try {
     const api = await calendarAPI()
